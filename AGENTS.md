@@ -21,7 +21,19 @@ Este é um jogo inspirado em GTA feito em equipa. Várias pessoas (e AIs) trabal
 3. Não faças merge tu próprio. Alguém da equipa revê.
 
 ## Estrutura do projeto
-(Preencher: o que cada pasta contém, como correr o jogo, que linguagem/motor se usa.)
+Arquitetura multi-linguagem inspirada em jogos AAA de mundo aberto (estilo GTA V / RAGE):
+- `engine/` (**C++20**): núcleo do motor (`core`, `physics`, `renderer`, `audio`, `scripting`), compilado via `Makefile` ou `CMakeLists.txt`.
+- `scripts/` (**Lua**): missões, NPCs peões, polícia/procurado e eventos de mundo.
+- `shaders/` (**HLSL**): iluminação PBR, água e pós-processamento na GPU.
+- `tools/` (**C# e Python**): editor/validador de mapa (`map_editor`) e pipeline de assets (`asset_pipeline`).
+- `online/` (**C#, Python e SQL**): gestão de sessões multijogador (`session_server`), matchmaking (`matchmaking_api`) e esquema de base de dados (`database/schema.sql`).
+- `web-prototype/` (**HTML5 / Three.js**): protótipo jogável original preservado.
+
+### Como correr e testar
+- Motor C++: `make && ./build/caparica_engine --smoke-test`
+- Ferramentas / Online Python: `python3 tools/asset_pipeline/pack_assets.py --dry-run` e `python3 online/matchmaking_api/matchmaking_service.py --self-test`
+- Schema SQL: `sqlite3 :memory: "PRAGMA foreign_keys = ON;" ".read online/database/schema.sql" ".tables"`
+- Protótipo Web: `python3 -m http.server -d web-prototype 8000`
 
 ## Proteção do branch main
 O `main` está protegido no GitHub:
