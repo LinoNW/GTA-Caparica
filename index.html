@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html lang="pt">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Grand Theft Auto: Lisboa &amp; Margem Sul — San Andreas 3D</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <!-- Canvas 3D -->
+  <div id="canvas-container"></div>
+
+  <!-- Camada de etiquetas 3D->2D (balões de fala dos NPCs e barras de vida) -->
+  <div id="world-labels"></div>
+
+  <!-- Inputs ocultos para carregar pasta de músicas / múltiplos MP3 diretamente do carro! -->
+  <input type="file" id="folder-input" webkitdirectory directory multiple accept="audio/*" style="display:none" />
+  <input type="file" id="mp3-input" multiple accept="audio/*" style="display:none" />
+
+  <!-- Ecrã Inicial estilo GTA San Andreas: Lisboa & Margem Sul -->
+  <div id="start-screen">
+    <div class="sa-mosaic-bg">
+      <div class="mosaic-panel p1"><span>PRAÇA DO COMÉRCIO</span></div>
+      <div class="mosaic-panel p2"><span>PONTE 25 DE ABRIL</span></div>
+      <div class="mosaic-panel p3"><span>CRISTO REI &amp; IC20</span></div>
+      <div class="mosaic-panel p4"><span>MONTE DA CAPARICA • DIVINA GULA</span></div>
+    </div>
+    <div class="start-card">
+      <div class="sa-logo">
+        <div class="sa-grand">grand theft auto</div>
+        <div class="sa-title">Lisboa &amp; Margem Sul</div>
+        <div class="sa-edition">SAN ANDREAS 3D • BAIXA • PONTE 25 DE ABRIL • ALMADA • FCT NOVA • DIVINA GULA</div>
+      </div>
+
+      <p class="start-quote">
+        "Da Praça do Comércio ao Marquês de Pombal, atravessa a Ponte 25 de Abril pelo IC20 até ao Monte da Caparica e ao Divina Gula — e despista a PSP pelas ruas!"
+      </p>
+
+      <button id="start-btn" class="sa-button">
+        INICIAR JOGO — LISBOA &amp; MARGEM SUL
+      </button>
+
+      <div class="controls-preview">
+        <div class="ctrl-col">
+          <h4>A Pé, Combate &amp; Fuga da PSP</h4>
+          <ul>
+            <li><span>WASD / Setas</span> Mover CJ</li>
+            <li><span>Shift / Espaço</span> Correr / Saltar (ou Jetpack)</li>
+            <li><span>Rato + Clique</span> Câmara Livre / Disparar</li>
+            <li><span>1-6 / Scroll</span> Trocar Arma</li>
+            <li><span>G</span> Recrutar Aliados (até 3!)</li>
+            <li><span>Fugir da PSP</span> Quebra linha de visão atrás de prédios!</li>
+          </ul>
+        </div>
+        <div class="ctrl-col">
+          <h4>Condução, Ponte &amp; Pasta de Músicas</h4>
+          <ul>
+            <li><span>F / Enter</span> Entrar / Roubar / Sair do Carro</li>
+            <li><span>Espaço</span> Travão de Mão (Drift + Fumo)</li>
+            <li><span>R</span> Mudar Estação de Rádio</li>
+            <li><span>L (no carro)</span> Carregar Pasta de Músicas MP3!</li>
+            <li><span>N / P / K</span> Próx. / Ant. Música / Shuffle</li>
+            <li><span>Tab / H / M</span> Mapa + GPS Divina Gula / Cheats</li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="cheats-teaser">
+        Atravessa a <strong>Ponte 25 de Abril</strong> em Alcântara → <strong>Portagens</strong> → <strong>IC20</strong> → <strong>FCT NOVA</strong> → <strong>Divina Gula</strong>!
+      </div>
+    </div>
+  </div>
+
+  <!-- HUD Principal -->
+  <div id="hud" class="hidden">
+    <div id="hud-top-left">
+      <div id="gta-notification" class="hidden"></div>
+      <div id="mission-objective" class="hidden">
+        <div class="obj-header">
+          <span class="obj-label" id="mission-act-label">HISTÓRIA</span>
+          <span class="obj-dist" id="mission-dist"></span>
+        </div>
+        <div id="mission-objective-text"></div>
+      </div>
+      <div id="squad-badge" class="hidden">ESQUADRÃO: 0/3</div>
+      <div id="godmode-badge" class="hidden">BAGUVIX ATIVO</div>
+    </div>
+
+    <div id="hud-top-center">
+      <div id="radio-display" class="hidden">
+        <div id="radio-station-name">RADIO LOS SANTOS</div>
+        <div id="radio-station-genre">West Coast G-Funk &amp; Hip-Hop</div>
+      </div>
+
+      <div id="boss-bar-wrap" class="hidden">
+        <div id="boss-name">CHEFE RIVAL</div>
+        <div class="boss-track"><div id="boss-bar" style="width: 100%;"></div></div>
+      </div>
+
+      <div id="stunt-banner" class="hidden">
+        <div class="stunt-title">SALTO ACROBÁTICO!</div>
+        <div id="stunt-details">Distância: 42m • Bónus +$500</div>
+      </div>
+    </div>
+
+    <div id="hud-top-right">
+      <div class="hud-stats-group">
+        <div class="hud-top-row">
+          <div id="clock">17:48</div>
+        </div>
+        <div class="bar-wrap armor-wrap" id="armor-container">
+          <div id="armor-bar" style="width: 50%;"></div>
+        </div>
+        <div class="bar-wrap health-wrap">
+          <div id="health-bar" style="width: 100%;"></div>
+        </div>
+        <div id="money-display">$00000500</div>
+        <div id="respect-display">RESPEITO: 0%</div>
+      </div>
+
+      <div id="weapon-box">
+        <div id="weapon-icon">🔫</div>
+        <div id="weapon-meta">
+          <div id="weapon-name">Pistola 9mm</div>
+          <div id="weapon-ammo">80</div>
+        </div>
+      </div>
+
+      <div id="wanted-stars">
+        <span class="star" data-star="1">★</span>
+        <span class="star" data-star="2">★</span>
+        <span class="star" data-star="3">★</span>
+        <span class="star" data-star="4">★</span>
+        <span class="star" data-star="5">★</span>
+        <span class="star" data-star="6">★</span>
+      </div>
+
+      <!-- Barra de Fuga / Evasão da Polícia -->
+      <div id="evade-box" class="hidden">
+        <div id="evade-status">PSP A PERSEGUIR — FOGE DA LINHA DE VISÃO!</div>
+        <div class="evade-track"><div id="evade-bar" style="width: 0%;"></div></div>
+      </div>
+    </div>
+
+    <div id="crosshair">
+      <div class="ch-dot"></div>
+      <div class="ch-line ch-top"></div>
+      <div class="ch-line ch-bottom"></div>
+      <div class="ch-line ch-left"></div>
+      <div class="ch-line ch-right"></div>
+    </div>
+
+    <div id="minimap-container">
+      <div id="minimap-ring" title="Clica ou prime [Tab] para abrir o mapa de Lisboa &amp; Margem Sul">
+        <canvas id="minimap" width="210" height="210"></canvas>
+      </div>
+      <div id="minimap-north">N</div>
+      <button id="map-btn" title="Mapa Lisboa &amp; Margem Sul [Tab]">M</button>
+      <button id="help-btn" title="Ajuda, Pasta de Músicas &amp; Cheats [H]">?</button>
+    </div>
+
+    <!-- Barra compacta de Rádio no Carro (aparece só dentro de um carro!) -->
+    <div id="car-radio-bar" class="hidden">
+      <div id="car-radio-now">♫ RADIO LOS SANTOS</div>
+      <div class="car-radio-actions">
+        <button id="hud-prev-track" title="Música Anterior [P]">⏮</button>
+        <button id="hud-next-track" title="Próxima Música [N]">⏭</button>
+        <button id="hud-shuffle-track" title="Shuffle [K]">🔀</button>
+        <button id="hud-load-folder" title="Carregar Pasta de Músicas [L]">📁 Pasta [L]</button>
+      </div>
+    </div>
+
+    <div id="hud-bottom-center">
+      <div id="interaction-prompt" class="hidden"></div>
+      <div id="subtitle-box" class="hidden"></div>
+    </div>
+
+    <div id="hud-bottom-right">
+      <div id="speedo-box" class="hidden">
+        <span id="speed-val">0</span>
+        <span class="speed-unit">KM/H</span>
+        <span id="drift-tag" class="hidden">DRIFT!</span>
+      </div>
+      <div id="vehicle-name" class="hidden"></div>
+      <div id="zone-name">Baixa Pombalina — Lisboa</div>
+    </div>
+  </div>
+
+  <!-- Cartão Cinematográfico de Capítulo -->
+  <div id="chapter-card" class="hidden">
+    <div id="chapter-act">ATO I</div>
+    <div id="chapter-title">BEM-VINDO À BAIXA</div>
+  </div>
+
+  <!-- Overlay WASTED / BUSTED / MISSION PASSED -->
+  <div id="status-overlay" class="hidden">
+    <div id="status-title">MISSION PASSED!</div>
+    <div id="status-subtitle">RESPECT +</div>
+  </div>
+
+  <!-- Modal Armaria / Ammu-Nation (Chiado) -->
+  <div id="shop-modal" class="hidden">
+    <div class="shop-card">
+      <div class="help-header">
+        <h2>AMMU-NATION — CHIADO</h2>
+        <button id="close-shop-btn">✕</button>
+      </div>
+      <p class="shop-balance">Dinheiro disponível: <strong id="shop-money">$500</strong></p>
+      <div class="shop-items">
+        <button class="shop-btn" data-item="armor"><span>$200</span> Colete à Prova de Bala (100%)</button>
+        <button class="shop-btn" data-item="ammo"><span>$250</span> Recarga Total (Pistola + Micro-SMG)</button>
+        <button class="shop-btn" data-item="ak47"><span>$650</span> Comprar AK-47 + 160 munições</button>
+        <button class="shop-btn" data-item="rpg"><span>$1200</span> Comprar Bazuca RPG + 8 foguetes</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal Mapa Completo Lisboa + Ponte 25 de Abril + Margem Sul [Tab] -->
+  <div id="fullmap-modal" class="hidden">
+    <div class="fullmap-card">
+      <div class="help-header">
+        <h2>MAPA: LISBOA • PONTE 25 DE ABRIL • MARGEM SUL (DIVINA GULA)</h2>
+        <button id="close-map-btn">✕</button>
+      </div>
+      <canvas id="fullmap-canvas" width="760" height="580"></canvas>
+      <div class="map-actions">
+        <button id="gps-divina-btn" class="sa-button small">📍 Marcar GPS: Divina Gula (Monte da Caparica)</button>
+        <button id="gps-ponte-btn" class="sa-button small secondary">🌉 GPS: Entrada Ponte 25 de Abril</button>
+        <button id="gps-clear-btn" class="sa-button small secondary">✕ Limpar GPS</button>
+      </div>
+      <div class="map-legend">
+        <span><i style="background:#fff"></i> CJ</span>
+        <span><i style="background:#38d353"></i> Aliados / Divina Gula [DG]</span>
+        <span><i style="background:#b455f7"></i> Ballas</span>
+        <span><i style="background:#f5b942"></i> Pay 'n' Spray [P] / Ammu-Nation [A]</span>
+        <span><i style="background:#ef4444"></i> Missão / Ponte 25 de Abril</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal de Ajuda, Pasta de Músicas & Cheats [H] -->
+  <div id="help-modal" class="hidden">
+    <div class="help-card">
+      <div class="help-header">
+        <h2>GTA LISBOA &amp; MARGEM SUL — CONTROLOS, MÚSICA &amp; CHEATS</h2>
+        <button id="close-help-btn">✕</button>
+      </div>
+
+      <div class="help-grid">
+        <div class="help-section">
+          <h3>Controlos &amp; Sistema de Fuga</h3>
+          <p><strong>WASD / Setas:</strong> Andar / Conduzir</p>
+          <p><strong>F / Enter:</strong> Entrar / Roubar / Sair do Carro</p>
+          <p><strong>Espaço:</strong> Saltar / Drift / Subir Jetpack</p>
+          <p><strong>Fugir da PSP:</strong> Sai da linha de visão atrás de prédios ou atravessa a Ponte 25 de Abril e aguarda a barra <em>"A DESPISTAR A PSP"</em> encher!</p>
+          <p><strong>R (no carro):</strong> Trocar Estação de Rádio</p>
+          <p><strong>L (no carro):</strong> Carregar Pasta de Músicas</p>
+          <p><strong>N / P / K (no carro):</strong> Próxima / Anterior / Shuffle</p>
+          <p><strong>G / Tab / V / M:</strong> Recrutar / Mapa / Câmara / Missão</p>
+
+          <div class="mp3-box">
+            <div class="mp3-label">♫ Carregar Músicas para a Rádio do Carro</div>
+            <div class="mp3-btn-row">
+              <button id="pick-folder-btn" class="sa-button small">📁 Escolher Pasta de Músicas</button>
+              <button id="pick-files-btn" class="sa-button small secondary">🎵 Escolher Ficheiros</button>
+            </div>
+            <div id="mp3-status">5 estações de estúdio integradas ativas! Podes carregar uma pasta inteira a qualquer momento com [L] no carro.</div>
+          </div>
+        </div>
+
+        <div class="help-section">
+          <h3>Cheats (Digita a qualquer momento ou clica)</h3>
+          <div class="cheat-buttons">
+            <button class="cheat-btn" data-cheat="HESOYAM"><span>HESOYAM</span> Vida, Colete, +$250k &amp; Reparar</button>
+            <button class="cheat-btn" data-cheat="LXGIWYL"><span>LXGIWYL</span> Pack de Armas 1</button>
+            <button class="cheat-btn" data-cheat="KJKSZPJ"><span>KJKSZPJ</span> Todas as Armas + Munição Máx.</button>
+            <button class="cheat-btn" data-cheat="BAGUVIX"><span>BAGUVIX</span> Vida Infinita (On/Off)</button>
+            <button class="cheat-btn" data-cheat="AEZAKMI"><span>AEZAKMI</span> Limpar Polícia PSP (0 Estrelas)</button>
+            <button class="cheat-btn" data-cheat="OSRBLHH"><span>OSRBLHH</span> +2 Estrelas de Procurado</button>
+            <button class="cheat-btn" data-cheat="ROCKETMAN"><span>ROCKETMAN</span> Equipar / Remover Jetpack</button>
+            <button class="cheat-btn" data-cheat="PDNEJOH"><span>PDNEJOH</span> Spawn Supercarro Infernus</button>
+            <button class="cheat-btn" data-cheat="AIWPRTON"><span>AIWPRTON</span> Spawn Savanna Lowrider</button>
+            <button class="cheat-btn" data-cheat="YSOHNUL"><span>YSOHNUL</span> Alternar Hora (Pôr-do-Sol/Noite/Dia)</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="help-footer">
+        <button id="quick-mission-btn" class="sa-button small">Iniciar / Avançar História [M]</button>
+        <button id="resume-btn" class="sa-button small secondary">Voltar ao Jogo [H / Esc]</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="src/main.js"></script>
+</body>
+</html>
