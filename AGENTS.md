@@ -22,3 +22,17 @@ Este é um jogo inspirado em GTA feito em equipa. Várias pessoas (e AIs) trabal
 
 ## Estrutura do projeto
 (Preencher: o que cada pasta contém, como correr o jogo, que linguagem/motor se usa.)
+
+## Proteção do branch main
+O `main` está protegido no GitHub:
+- Não é possível fazer push direto. Tudo entra por Pull Request.
+- Cada PR precisa de 1 aprovação de outra pessoa da equipa.
+- Novos commits depois da aprovação anulam-na, por isso é preciso aprovar outra vez.
+- Todos os comentários do review têm de ser resolvidos antes do merge.
+- Force push e apagar o `main` estão proibidos. Nunca uses `git push --force` no `main`.
+- Se o push for recusado, não tentes contornar. Cria um branch e abre um PR.
+
+## Nomes de branches
+Formato: `nome/descricao-curta`, tudo em minúsculas e com hífenes.
+Exemplos: `joao/veiculos-fisica`, `ana/mapa-ruas`, `rui/hud-minimapa`.
+Um branch por Issue. Depois do merge, o branch pode ser apagado.
