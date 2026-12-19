@@ -3102,8 +3102,63 @@ export class World {
   }
 
   addInstancedTree(x, y, z, scale = 1.0, leafHex = 0x346b2c) {
-    this.instancer.add('treeTrunk', x, y + 1.8 * scale, z, scale, 3.6 * scale, scale, 0);
-    this.instancer.add('treeCanopy', x, y + 4.5 * scale, z, 2.25 * scale, 2.15 * scale, 2.25 * scale, scale * 2.1, leafHex);
+    this.instancer.add('treeTrunk', x, y + 1.85 * scale, z, scale, 3.7 * scale, scale, 0);
+    this.instancer.add('treeCanopy', x, y + 4.45 * scale, z, 2.05 * scale, 1.95 * scale, 2.05 * scale, scale * 2.1, leafHex);
+    this.instancer.add('treeCanopy', x + 0.95 * scale, y + 3.95 * scale, z + 0.55 * scale, 1.45 * scale, 1.35 * scale, 1.45 * scale, scale * 1.2, leafHex);
+    this.instancer.add('treeCanopy', x - 0.85 * scale, y + 4.15 * scale, z - 0.65 * scale, 1.35 * scale, 1.3 * scale, 1.35 * scale, scale * 3.4, leafHex);
+  }
+
+  addPineTree(x, y, z, scale = 1.0) {
+    const h = 4.9 * scale;
+    this.instancer.add('treeTrunk', x, y + h * 0.5, z, 0.78 * scale, h, 0.78 * scale, 0, null, 0.04, 0.03);
+    this.instancer.add('treeCanopy', x, y + h + 0.45 * scale, z, 3.05 * scale, 1.05 * scale, 3.05 * scale, x * 0.2, 0x265224);
+    this.instancer.add('treeCanopy', x + 0.9 * scale, y + h + 0.75 * scale, z - 0.5 * scale, 1.85 * scale, 0.82 * scale, 1.85 * scale, z * 0.3, 0x2e612b);
+  }
+
+  addPalmTree(x, y, z, scale = 1.0) {
+    const h = 6.2 * scale;
+    this.instancer.add('palmTrunk', x, y + h * 0.5, z, 0.95 * scale, h, 0.95 * scale, 0, null, 0.04, -0.02);
+    const topY = y + h;
+    const fronds = 7;
+    for (let k = 0; k < fronds; k++) {
+      const ang = (k / fronds) * Math.PI * 2 + (x + z) * 0.1;
+      const fx = x + Math.sin(ang) * 1.1 * scale;
+      const fz = z + Math.cos(ang) * 1.1 * scale;
+      this.instancer.add('palmFrond', fx, topY - 0.12 * scale, fz, scale, scale, scale * 1.05, ang, null, 0.42, 0);
+    }
+  }
+
+  addLisbonKiosk(x, y, z, colorHex = 0x1b4d36) {
+    const base = new THREE.Mesh(
+      new THREE.CylinderGeometry(2.05, 2.2, 2.9, 8),
+      new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.65, metalness: 0.2 })
+    );
+    base.position.set(x, y + 1.45, z);
+    base.castShadow = true;
+    const counter = new THREE.Mesh(
+      new THREE.CylinderGeometry(2.35, 2.35, 0.18, 8),
+      this.materials.limestone
+    );
+    counter.position.set(x, y + 1.15, z);
+    const dome = new THREE.Mesh(
+      new THREE.ConeGeometry(2.75, 1.65, 8),
+      new THREE.MeshStandardMaterial({ color: 0x2a3b34, roughness: 0.5, metalness: 0.4 })
+    );
+    dome.position.set(x, y + 3.7, z);
+    dome.castShadow = true;
+    const glow = new THREE.Mesh(
+      new THREE.CylinderGeometry(2.12, 2.12, 0.72, 8),
+      this.materials.crownGlow
+    );
+    glow.position.set(x, y + 2.05, z);
+    this.scene.add(base, counter, dome, glow);
+    this.addBoxCollider(x - 2.3, x + 2.3, z - 2.3, z + 2.3, y + 4.4, 'Quiosque Lisboa', y);
+
+    for (const [ox, oz, col] of [[-4.2, 1.4, 0xd9c79e], [4.2, -1.2, 0x9e2a2b], [0.4, 4.3, 0x1e5c3a]]) {
+      this.instancer.add('urbanProp', x + ox, y + 0.42, z + oz, 0.9, 0.84, 0.9, 0, 0x5c4028);
+      this.instancer.add('urbanProp', x + ox, y + 1.25, z + oz, 0.08, 2.1, 0.08, 0, 0x2a2f38);
+      this.instancer.add('umbrellaCanopy', x + ox, y + 2.35, z + oz, 0.85, 0.85, 0.85, ox, col);
+    }
   }
 
   addLisbonTree(x, z, scale = 1, baseY = null) {
@@ -4006,6 +4061,7 @@ export class World {
   buildPracaDoComercioAndArco() {
     const yellow = this.materials.pombalYellow;
     const roof = this.materials.roof;
+    const arcadeDark = new THREE.MeshStandardMaterial({ color: 0x1e2026, roughness: 0.9 });
 
     for (const sx of [-62, 62]) {
       const wing = new THREE.Mesh(this.unitBox, yellow);
@@ -4015,10 +4071,25 @@ export class World {
       wing.receiveShadow = true;
       this.scene.add(wing);
 
+      const cornice = new THREE.Mesh(this.unitBox, this.materials.limestone);
+      cornice.scale.set(14.7, 0.65, 58.6);
+      cornice.position.set(sx, 14.9, 163);
+      this.scene.add(cornice);
+
       const wingRoof = new THREE.Mesh(this.unitBox, roof);
       wingRoof.scale.set(14.5, 1.4, 58.5);
-      wingRoof.position.set(sx, 15.7, 163);
+      wingRoof.position.set(sx, 15.85, 163);
       this.scene.add(wingRoof);
+
+      // Arcadas Pombalinas no piso térreo viradas para o Terreiro do Paço
+      const innerX = sx < 0 ? sx + 7.05 : sx - 7.05;
+      for (let az = 139; az <= 175; az += 6) {
+        const bay = new THREE.Mesh(this.unitBox, arcadeDark);
+        bay.scale.set(0.32, 4.6, 3.6);
+        bay.position.set(innerX, 2.3, az);
+        this.scene.add(bay);
+        this.instancer.add('urbanProp', innerX + (sx < 0 ? 0.12 : -0.12), 2.5, az - 2.9, 0.55, 5.0, 0.65, 0, 0xe3ddd0);
+      }
 
       const tower = new THREE.Mesh(this.unitBox, yellow);
       tower.scale.set(16, 21, 16);
@@ -4026,9 +4097,14 @@ export class World {
       tower.castShadow = true;
       this.scene.add(tower);
 
+      const towerCornice = new THREE.Mesh(this.unitBox, this.materials.limestone);
+      towerCornice.scale.set(16.8, 0.75, 16.8);
+      towerCornice.position.set(sx, 20.9, 185);
+      this.scene.add(towerCornice);
+
       const towerRoof = new THREE.Mesh(new THREE.ConeGeometry(11.5, 5.5, 4), roof);
       towerRoof.rotation.y = Math.PI / 4;
-      towerRoof.position.set(sx, 23.7, 185);
+      towerRoof.position.set(sx, 23.9, 185);
       this.scene.add(towerRoof);
 
       this.addBoxCollider(sx - 8, sx + 8, 130, 193, 22, 'Praça do Comércio');
@@ -4041,44 +4117,123 @@ export class World {
       nWing.position.set(nx, 7.5, 135);
       nWing.castShadow = true;
       this.scene.add(nWing);
+      const nCornice = new THREE.Mesh(this.unitBox, this.materials.limestone);
+      nCornice.scale.set(44.5, 0.65, 12.6);
+      nCornice.position.set(nx, 14.9, 135);
+      this.scene.add(nCornice);
       const nRoof = new THREE.Mesh(this.unitBox, roof);
       nRoof.scale.set(44.4, 1.4, 12.4);
-      nRoof.position.set(nx, 15.7, 135);
+      nRoof.position.set(nx, 15.85, 135);
       this.scene.add(nRoof);
+      for (let ax = nx - 18; ax <= nx + 18; ax += 6) {
+        const bay = new THREE.Mesh(this.unitBox, arcadeDark);
+        bay.scale.set(3.6, 4.6, 0.32);
+        bay.position.set(ax, 2.3, 141.05);
+        this.scene.add(bay);
+        this.instancer.add('urbanProp', ax - 2.9, 2.5, 141.15, 0.65, 5.0, 0.55, 0, 0xe3ddd0);
+      }
       this.addBoxCollider(nx - 22, nx + 22, 129, 141, 17);
       this.buildings.push({ x: nx, z: 135, w: 44, d: 12, yaw: 0, color: '#e6b94c' });
     }
 
-    const archLeft = new THREE.Mesh(new THREE.BoxGeometry(5.5, 22, 11), this.materials.limestone);
+    // Arco da Rua Augusta detalhado (vão central x ∈ [-7.6, 7.6] livre até Y = 16.5m!)
+    const archLeft = new THREE.Mesh(new THREE.BoxGeometry(5.6, 22, 11), this.materials.limestone);
     archLeft.position.set(-10.5, 11, 135);
     archLeft.castShadow = true;
-    const archRight = new THREE.Mesh(new THREE.BoxGeometry(5.5, 22, 11), this.materials.limestone);
+    const archRight = new THREE.Mesh(new THREE.BoxGeometry(5.6, 22, 11), this.materials.limestone);
     archRight.position.set(10.5, 11, 135);
     archRight.castShadow = true;
-    const archTop = new THREE.Mesh(new THREE.BoxGeometry(27, 10, 11.5), this.materials.limestone);
-    archTop.position.set(0, 21.5, 135);
+    const archTop = new THREE.Mesh(new THREE.BoxGeometry(27.5, 9.2, 11.6), this.materials.limestone);
+    archTop.position.set(0, 22.1, 135);
     archTop.castShadow = true;
-    const archCrown = new THREE.Mesh(new THREE.BoxGeometry(11, 5.5, 6), this.materials.limestone);
-    archCrown.position.set(0, 29, 135);
-    this.scene.add(archLeft, archRight, archTop, archCrown);
+    const archEntab = new THREE.Mesh(new THREE.BoxGeometry(28.8, 1.1, 12.8), this.materials.limestone);
+    archEntab.position.set(0, 26.8, 135);
+    const archCrown = new THREE.Mesh(new THREE.BoxGeometry(11.5, 5.2, 6.2), this.materials.limestone);
+    archCrown.position.set(0, 29.6, 135);
+    this.scene.add(archLeft, archRight, archTop, archEntab, archCrown);
+
+    // Abóbada de volta perfeita no vão do Arco (mantendo centro x ∈ [-7.6, 7.6] livre!)
+    for (let s = 0; s < 5; s++) {
+      const ang = (s / 4) * Math.PI;
+      const vx = Math.cos(ang) * 7.5;
+      const vy = 15.2 + Math.sin(ang) * 2.5;
+      const voussoir = new THREE.Mesh(new THREE.BoxGeometry(2.6, 1.2, 11.1), this.materials.limestone);
+      voussoir.position.set(vx, vy, 135);
+      voussoir.rotation.z = ang - Math.PI * 0.5;
+      this.scene.add(voussoir);
+    }
+    // 6 Colunas clássicas embebidas nas faces Sul e Norte + relógio + estátuas alegóricas no topo
+    for (const faceZ of [140.7, 129.3]) {
+      for (const cx of [-12.2, -9.2, 9.2, 12.2]) {
+        const col = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.52, 15.5, 10), this.materials.limestone);
+        col.position.set(cx, 9.5, faceZ);
+        this.scene.add(col);
+      }
+    }
+    const clockFace = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.5, 1.5, 0.35, 16),
+      new THREE.MeshStandardMaterial({ color: 0xf8f5eb, emissive: 0xffe4a0, emissiveIntensity: 0.45 })
+    );
+    clockFace.rotation.x = Math.PI / 2;
+    clockFace.position.set(0, 21.8, 140.95);
+    this.scene.add(clockFace);
+    for (const [sx, sy, sh] of [[0, 34.0, 3.6], [-3.4, 33.0, 2.4], [3.4, 33.0, 2.4]]) {
+      const st = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.85, sh, 8), this.materials.limestone);
+      st.position.set(sx, sy, 135);
+      this.scene.add(st);
+    }
     this.addBoxCollider(-13.5, -7.8, 129.5, 140.5, 24);
     this.addBoxCollider(7.8, 13.5, 129.5, 140.5, 24);
 
-    const ped = new THREE.Mesh(new THREE.BoxGeometry(5.5, 6.2, 5.5), this.materials.limestone);
-    ped.position.set(0, 3.1, 162);
+    // Estátua Equestre de D. José I refinada
+    const pedBase = new THREE.Mesh(new THREE.BoxGeometry(7.2, 1.2, 7.2), this.materials.limestone);
+    pedBase.position.set(0, 0.6, 162);
+    const ped = new THREE.Mesh(new THREE.BoxGeometry(5.2, 5.6, 5.2), this.materials.limestone);
+    ped.position.set(0, 3.9, 162);
     ped.castShadow = true;
-    const bronze = new THREE.Mesh(
-      new THREE.BoxGeometry(2.6, 4.2, 4.2),
-      new THREE.MeshStandardMaterial({ color: 0x3c6e5c, metalness: 0.65, roughness: 0.4 })
-    );
-    bronze.position.set(0, 8.2, 162);
-    this.scene.add(ped, bronze);
+    const bronzeMat = new THREE.MeshStandardMaterial({ color: 0x386a58, metalness: 0.68, roughness: 0.36 });
+    const horse = new THREE.Mesh(new THREE.BoxGeometry(1.6, 2.2, 4.4), bronzeMat);
+    horse.position.set(0, 8.2, 162);
+    const rider = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.65, 2.4, 8), bronzeMat);
+    rider.position.set(0, 10.1, 162.1);
+    const horseHead = new THREE.Mesh(new THREE.BoxGeometry(0.7, 1.3, 1.1), bronzeMat);
+    horseHead.position.set(0, 9.6, 164.1);
+    horseHead.rotation.x = 0.3;
+    this.scene.add(pedBase, ped, horse, rider, horseHead);
     this.addBoxCollider(-3.2, 3.2, 158.8, 165.2, 11);
 
+    // Cais das Colunas: escadaria em mármore a descer para o Rio Tejo + colunas esculpidas
+    for (let st = 0; st < 6; st++) {
+      const stepW = 15.5 + st * 0.4;
+      const step = new THREE.Mesh(new THREE.BoxGeometry(stepW, 0.32, 1.45), this.materials.limestone);
+      step.position.set(0, 0.1 - st * 0.22, 220.8 + st * 1.18);
+      step.receiveShadow = true;
+      this.scene.add(step);
+    }
     for (const cx of [-6.5, 6.5]) {
-      const col = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 0.8, 6.5, 12), this.materials.limestone);
-      col.position.set(cx, 2.2, 224);
-      this.scene.add(col);
+      const colPed = new THREE.Mesh(new THREE.BoxGeometry(2.1, 2.4, 2.1), this.materials.limestone);
+      colPed.position.set(cx, 0.2, 224.2);
+      const col = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 0.78, 6.2, 14), this.materials.limestone);
+      col.position.set(cx, 4.3, 224.2);
+      col.castShadow = true;
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(1.65, 0.55, 1.65), this.materials.limestone);
+      cap.position.set(cx, 7.6, 224.2);
+      const sphere = new THREE.Mesh(new THREE.SphereGeometry(0.62, 10, 10), this.materials.limestone);
+      sphere.position.set(cx, 8.35, 224.2);
+      this.scene.add(colPed, col, cap, sphere);
+    }
+
+    // 2 Pontões de madeira de atracagem na Ribeira das Naus
+    for (const px of [-112, 118]) {
+      const pier = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.32, 14), this.materials.woodBoardwalk);
+      pier.position.set(px, 0.15, 229);
+      pier.receiveShadow = true;
+      this.scene.add(pier);
+      for (const pz of [225, 231, 235.5]) {
+        for (const ox of [-1.8, 1.8]) {
+          this.instancer.add('urbanProp', px + ox, -0.5, pz, 0.32, 2.4, 0.32, 0, 0x4f3a26);
+        }
+      }
     }
   }
 
@@ -4105,14 +4260,27 @@ export class World {
       basin.position.set(0, swY + 0.6, fz);
       const water = new THREE.Mesh(
         new THREE.CylinderGeometry(3.7, 3.7, 1.25, 16),
-        new THREE.MeshStandardMaterial({ color: 0x2c8bb3, roughness: 0.2 })
+        new THREE.MeshStandardMaterial({ color: 0x2c8bb3, roughness: 0.16, metalness: 0.35 })
       );
       water.position.set(0, swY + 0.64, fz);
-      this.scene.add(basin, water);
+      const tieredSpout = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.9, 3.2, 10), this.materials.iron);
+      tieredSpout.position.set(0, swY + 2.1, fz);
+      this.scene.add(basin, water, tieredSpout);
       this.addBoxCollider(-4.4, 4.4, fz - 4.4, fz + 4.4, 2);
     }
 
-    // Separadores centrais arborizados em Y = 0.15m na Av. da Liberdade (deixando o cruzamento z = -138 livre!)
+    // Quiosques tradicionais de Lisboa & esplanadas no Rossio
+    this.addLisbonKiosk(-46, swY, -14, 0x1b4d36);
+    this.addLisbonKiosk(46, swY, 14, 0x6b2226);
+
+    // Pilaretes metálicos perimetrais no Rossio
+    for (let px = -60; px <= 60; px += 12) {
+      if (Math.abs(px) < 10) continue;
+      this.instancer.add('urbanProp', px, swY + 0.42, -28.6, 0.16, 0.84, 0.16, 0, 0x2a2f38);
+      this.instancer.add('urbanProp', px, swY + 0.42, 30.6, 0.16, 0.84, 0.16, 0, 0x2a2f38);
+    }
+
+    // Separadores centrais arborizados em Y = 0.15m na Av. da Liberdade (jacarandás + palmeiras!)
     for (const [zStart, zEnd] of [
       [-52, -124],
       [-152, -204]
@@ -4129,8 +4297,14 @@ export class World {
       libWalk.receiveShadow = true;
       this.scene.add(libWalk);
       this.medians.push({ x1: 0, z1: zStart, x2: 0, z2: zEnd, y: 0 });
+      let tIdx = 0;
       for (let z = zMax - 6; z >= zMin + 6; z -= 18) {
-        this.addInstancedTree(0, this.roadHeights.sidewalk, z, 1.05, 0x7b4bb3);
+        if (tIdx % 2 === 0) {
+          this.addPalmTree(0, this.roadHeights.sidewalk, z, 1.0);
+        } else {
+          this.addInstancedTree(0, this.roadHeights.sidewalk, z, 1.05, 0x7b4bb3);
+        }
+        tIdx++;
       }
     }
   }
@@ -4205,25 +4379,63 @@ export class World {
   }
 
   buildCasteloDeSaoJorge() {
-    const hill = new THREE.Mesh(new THREE.BoxGeometry(58, 7, 56), this.materials.parkGrass);
-    hill.position.set(202, 3.5, 3);
-    this.scene.add(hill);
+    // Encosta rochosa-verde escalonada do Castelo de São Jorge
+    const baseSlope = new THREE.Mesh(new THREE.CylinderGeometry(31, 39, 5.2, 8), this.materials.cliff);
+    baseSlope.rotation.y = Math.PI / 8;
+    baseSlope.position.set(202, 2.6, 3);
+    baseSlope.receiveShadow = true;
+    const upperHill = new THREE.Mesh(new THREE.CylinderGeometry(28.5, 32, 3.0, 8), this.materials.parkGrass);
+    upperHill.rotation.y = Math.PI / 8;
+    upperHill.position.set(202, 6.4, 3);
+    upperHill.receiveShadow = true;
+    this.scene.add(baseSlope, upperHill);
 
     const wall = new THREE.Mesh(new THREE.BoxGeometry(44, 15, 42), this.materials.stone);
-    wall.position.set(202, 14.5, 3);
+    wall.position.set(202, 15.0, 3);
     wall.castShadow = true;
+    wall.receiveShadow = true;
     this.scene.add(wall);
 
-    for (const [tx, tz] of [
-      [180, -18],
-      [224, -18],
-      [180, 24],
-      [224, 24]
+    // Ameias (merlões) ao longo das muralhas principais
+    for (let mx = 182; mx <= 222; mx += 4) {
+      this.instancer.add('urbanProp', mx, 23.2, -17.5, 2.1, 1.6, 1.2, 0, 0xb7aa94);
+      this.instancer.add('urbanProp', mx, 23.2, 23.5, 2.1, 1.6, 1.2, 0, 0xb7aa94);
+    }
+    for (let mz = -16; mz <= 22; mz += 4) {
+      this.instancer.add('urbanProp', 180.5, 23.2, mz, 1.2, 1.6, 2.1, 0, 0xb7aa94);
+      this.instancer.add('urbanProp', 223.5, 23.2, mz, 1.2, 1.6, 2.1, 0, 0xb7aa94);
+    }
+
+    // 4 Torres de canto + 2 torres centrais de menagem com ameias
+    for (const [tx, tz, th] of [
+      [180, -18, 22],
+      [224, -18, 22],
+      [180, 24, 22],
+      [224, 24, 22],
+      [194, -4, 27],
+      [212, 10, 25]
     ]) {
-      const t = new THREE.Mesh(new THREE.BoxGeometry(9, 22, 9), this.materials.stone);
-      t.position.set(tx, 18, tz);
+      const t = new THREE.Mesh(new THREE.BoxGeometry(9, th, 9), this.materials.stone);
+      t.position.set(tx, 7.5 + th * 0.5, tz);
       t.castShadow = true;
       this.scene.add(t);
+      for (const [ox, oz] of [[-3.5, -3.5], [3.5, -3.5], [-3.5, 3.5], [3.5, 3.5], [0, -3.5], [0, 3.5], [-3.5, 0], [3.5, 0]]) {
+        this.instancer.add('urbanProp', tx + ox, 7.5 + th + 0.75, tz + oz, 1.4, 1.5, 1.4, 0, 0xb7aa94);
+      }
+    }
+
+    // Bandeira portuguesa na Torre de Menagem
+    const cPole = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.18, 9, 6), this.materials.iron);
+    cPole.position.set(194, 39, -4);
+    const cFlagG = new THREE.Mesh(new THREE.BoxGeometry(1.4, 1.9, 0.1), new THREE.MeshBasicMaterial({ color: 0x006600 }));
+    cFlagG.position.set(194.8, 42.3, -4);
+    const cFlagR = new THREE.Mesh(new THREE.BoxGeometry(2.2, 1.9, 0.1), new THREE.MeshBasicMaterial({ color: 0xcc0000 }));
+    cFlagR.position.set(196.6, 42.3, -4);
+    this.scene.add(cPole, cFlagG, cFlagR);
+
+    // Pinheiros-mansos na colina do Castelo
+    for (const [px, pz, py] of [[177, 1, 7.6], [178, 12, 7.6], [225, 2, 7.6], [202, -20, 7.6], [204, 26, 7.6]]) {
+      this.addPineTree(px, py, pz, 0.92);
     }
 
     const castleSign = new THREE.Mesh(
@@ -4239,14 +4451,33 @@ export class World {
   }
 
   buildElevadorSantaJusta() {
-    const tower = new THREE.Mesh(new THREE.BoxGeometry(8, 34, 8), this.materials.iron);
-    tower.position.set(-38, 17, 62);
-    tower.castShadow = true;
-    const deck = new THREE.Mesh(new THREE.BoxGeometry(11, 2, 11), this.materials.iron);
-    deck.position.set(-38, 34.5, 62);
+    // Estrutura neogótica vazada em ferro forjado com cabines de madeira iluminadas
+    const cx = -38;
+    const cz = 62;
+    for (const [ox, oz] of [[-3.6, -3.6], [3.6, -3.6], [-3.6, 3.6], [3.6, 3.6]]) {
+      const col = new THREE.Mesh(new THREE.BoxGeometry(0.95, 34, 0.95), this.materials.iron);
+      col.position.set(cx + ox, 17, cz + oz);
+      col.castShadow = true;
+      this.scene.add(col);
+    }
+    for (let gy = 5; gy <= 30; gy += 6.2) {
+      const ring = new THREE.Mesh(new THREE.BoxGeometry(8.2, 0.7, 8.2), this.materials.iron);
+      ring.position.set(cx, gy, cz);
+      this.scene.add(ring);
+    }
+    // Cabines interiores quentes de madeira + janelas luminosas
+    const cabin = new THREE.Mesh(
+      new THREE.BoxGeometry(4.4, 24, 4.4),
+      new THREE.MeshStandardMaterial({ color: 0x5c3a22, emissive: 0xffb85c, emissiveIntensity: 0.35, roughness: 0.65 })
+    );
+    cabin.position.set(cx, 15, cz);
+    const deck = new THREE.Mesh(new THREE.BoxGeometry(11.4, 1.8, 11.4), this.materials.iron);
+    deck.position.set(cx, 34.4, cz);
+    const belvedere = new THREE.Mesh(new THREE.CylinderGeometry(3.2, 3.5, 4.2, 8), this.materials.iron);
+    belvedere.position.set(cx, 37.2, cz);
     const walkway = new THREE.Mesh(new THREE.BoxGeometry(20, 2.2, 4.2), this.materials.iron);
-    walkway.position.set(-48, 29, 62);
-    this.scene.add(tower, deck, walkway);
+    walkway.position.set(-48, 29, cz);
+    this.scene.add(cabin, deck, belvedere, walkway);
     this.addBoxCollider(-42.5, -33.5, 57.5, 66.5, 35, 'Elevador de Santa Justa');
   }
 
@@ -4375,9 +4606,24 @@ export class World {
     mainDeck.position.set(bx, 27.1, 382.5);
     mainDeck.receiveShadow = true;
     this.scene.add(mainDeck);
-    const truss = new THREE.Mesh(new THREE.BoxGeometry(19.6, 3.8, mainSpanLen), red);
-    truss.position.set(bx, 24.4, 382.5);
-    this.scene.add(truss);
+
+    // Treliça metálica vazada sob o tabuleiro (estritamente abaixo de Y = 26.2m!)
+    for (const sx of [-9.5, 9.5]) {
+      const botChord = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.85, mainSpanLen), red);
+      botChord.position.set(bx + sx, 22.8, 382.5);
+      const topChord = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.75, mainSpanLen), red);
+      topChord.position.set(bx + sx, 25.9, 382.5);
+      this.scene.add(botChord, topChord);
+    }
+    for (let z = 244; z <= 520; z += 9.5) {
+      this.instancer.add('bridgeTruss', bx, 22.8, z, 19.6, 0.65, 0.65, 0);
+      for (const sx of [-9.5, 9.5]) {
+        this.instancer.add('bridgeTruss', bx + sx, 24.35, z, 0.55, 3.2, 0.55, 0);
+        this.instancer.add('bridgeTruss', bx + sx, 24.35, z + 4.75, 0.42, 0.42, 9.8, 0, null, 0.32, 0);
+        this.instancer.add('bridgeTruss', bx + sx, 24.35, z + 4.75, 0.42, 0.42, 9.8, 0, null, -0.32, 0);
+      }
+    }
+
     for (const sx of [-9.7, 9.7]) {
       const rail = new THREE.Mesh(new THREE.BoxGeometry(0.65, 1.7, mainSpanLen), red);
       rail.position.set(bx + sx, 28.85, 382.5);
@@ -4396,17 +4642,40 @@ export class World {
     centerLine.position.set(bx, 28.03, 382.5);
     this.scene.add(centerLine);
 
+    // Candeeiros quentes ao longo das guardas exteriores do tabuleiro da Ponte 25 de Abril
+    for (let lz = 250; lz <= 516; lz += 38) {
+      this.addStreetLamp(bx - 9.85, lz, false, 28.0, 0);
+      this.addStreetLamp(bx + 9.85, lz, false, 28.0, Math.PI);
+    }
+
+    const beaconMat = new THREE.MeshBasicMaterial({ color: 0xff2a2a });
     for (const tz of [295, 470]) {
+      // Caixões de betão na base dos pilares no Tejo
+      const caisson = new THREE.Mesh(new THREE.BoxGeometry(28, 10.5, 11.5), this.materials.limestone);
+      caisson.position.set(bx, 2.8, tz);
+      this.scene.add(caisson);
       for (const sx of [-10.8, 10.8]) {
         const leg = new THREE.Mesh(new THREE.BoxGeometry(3.8, 115, 4.8), red);
         leg.position.set(bx + sx, 57.5, tz);
         leg.castShadow = true;
         this.scene.add(leg);
+        const topLight = new THREE.Mesh(new THREE.SphereGeometry(0.7, 8, 8), beaconMat);
+        topLight.position.set(bx + sx, 115.6, tz);
+        this.scene.add(topLight);
       }
-      for (const cy of [46, 74, 104]) {
-        const cross = new THREE.Mesh(new THREE.BoxGeometry(24, 3.4, 4.2), red);
+      for (const cy of [25, 46, 74, 104]) {
+        const cross = new THREE.Mesh(new THREE.BoxGeometry(24, 3.2, 4.2), red);
         cross.position.set(bx, cy, tz);
         this.scene.add(cross);
+      }
+      // Travessas diagonais em X características das torres da Ponte 25 de Abril
+      for (const [yBot, yTop] of [[10, 24], [31, 45], [48, 73], [76, 103]]) {
+        const midY = (yBot + yTop) * 0.5;
+        const dy = yTop - yBot;
+        const diagLen = Math.hypot(21.0, dy);
+        const rollAng = Math.atan2(dy, 21.0);
+        this.instancer.add('bridgeTruss', bx, midY, tz, diagLen, 1.35, 2.2, 0, null, 0, rollAng);
+        this.instancer.add('bridgeTruss', bx, midY, tz, diagLen, 1.35, 2.2, 0, null, 0, -rollAng);
       }
     }
 
@@ -4602,16 +4871,57 @@ export class World {
     this.addHighwayGantry(-262, msY, 667, 'IC20 OESTE • CAPARICA', 'MONTE DA CAPARICA • FCT NOVA • DIVINA GULA', Math.PI / 2);
     this.addHighwayGantry(-342, msY, 672, 'SAÍDA: MONTE DA CAPARICA', 'FCT NOVA • RUA MOV. FORÇAS ARMADAS (DIVINA GULA)', Math.PI / 2);
 
-    const crPed = new THREE.Mesh(new THREE.BoxGeometry(16, 56, 16), this.materials.limestone);
-    crPed.position.set(-125, msY + 28, 602);
-    crPed.castShadow = true;
-    const crBody = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 4.2, 24, 10), this.materials.limestone);
-    crBody.position.set(-125, msY + 68, 602);
-    const crArms = new THREE.Mesh(new THREE.BoxGeometry(28, 3.2, 3.2), this.materials.limestone);
-    crArms.position.set(-125, msY + 74, 602);
-    this.scene.add(crPed, crBody, crArms);
-    this.addBoxCollider(-134, -116, 593, 611, msY + 78, 'Cristo Rei', msY);
-    this.buildings.push({ x: -125, z: 602, w: 18, d: 18, yaw: 0, color: '#e6dfc8' });
+    // Santuário Nacional de Cristo Rei: pórtico de 4 pilares inclinados em arco + miradouro + estátua esculpida
+    const crX = -125;
+    const crZ = 602;
+    const crBasePlinth = new THREE.Mesh(new THREE.BoxGeometry(18, 2.2, 18), this.materials.limestone);
+    crBasePlinth.position.set(crX, msY + 1.1, crZ);
+    this.scene.add(crBasePlinth);
+    for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+      const pillar = new THREE.Mesh(new THREE.BoxGeometry(3.5, 55, 3.5), this.materials.limestone);
+      pillar.position.set(crX + sx * 5.0, msY + 28.5, crZ + sz * 5.0);
+      pillar.rotation.z = sx * 0.045;
+      pillar.rotation.x = -sz * 0.045;
+      pillar.castShadow = true;
+      this.scene.add(pillar);
+    }
+    const crCore = new THREE.Mesh(new THREE.CylinderGeometry(2.1, 2.4, 54, 10), this.materials.limestone);
+    crCore.position.set(crX, msY + 28, crZ);
+    const crArchN = new THREE.Mesh(new THREE.BoxGeometry(11.6, 8.2, 2.8), this.materials.limestone);
+    crArchN.position.set(crX, msY + 49, crZ - 3.9);
+    const crArchS = new THREE.Mesh(new THREE.BoxGeometry(11.6, 8.2, 2.8), this.materials.limestone);
+    crArchS.position.set(crX, msY + 49, crZ + 3.9);
+    const crArchW = new THREE.Mesh(new THREE.BoxGeometry(2.8, 8.2, 11.6), this.materials.limestone);
+    crArchW.position.set(crX - 3.9, msY + 49, crZ);
+    const crArchE = new THREE.Mesh(new THREE.BoxGeometry(2.8, 8.2, 11.6), this.materials.limestone);
+    crArchE.position.set(crX + 3.9, msY + 49, crZ);
+    const crGallery = new THREE.Mesh(new THREE.BoxGeometry(13.2, 2.4, 13.2), this.materials.limestone);
+    crGallery.position.set(crX, msY + 55.6, crZ);
+    const crUplight = new THREE.Mesh(new THREE.BoxGeometry(8.5, 0.35, 8.5), this.materials.crownGlow);
+    crUplight.position.set(crX, msY + 56.9, crZ);
+    // Estátua esculpida com manto e braços estendidos virados a Lisboa
+    const crRobe = new THREE.Mesh(new THREE.CylinderGeometry(2.3, 4.1, 18.5, 12), this.materials.limestone);
+    crRobe.position.set(crX, msY + 66.2, crZ);
+    crRobe.castShadow = true;
+    const crShoulders = new THREE.Mesh(new THREE.BoxGeometry(7.2, 3.6, 3.6), this.materials.limestone);
+    crShoulders.position.set(crX, msY + 74.8, crZ);
+    const crArms = new THREE.Mesh(new THREE.BoxGeometry(28.0, 2.6, 2.5), this.materials.limestone);
+    crArms.position.set(crX, msY + 75.2, crZ);
+    const crHead = new THREE.Mesh(new THREE.SphereGeometry(1.75, 10, 10), this.materials.limestone);
+    crHead.position.set(crX, msY + 78.6, crZ);
+    this.scene.add(crCore, crArchN, crArchS, crArchW, crArchE, crGallery, crUplight, crRobe, crShoulders, crArms, crHead);
+    this.addBoxCollider(-134, -116, 593, 611, msY + 80, 'Cristo Rei', msY);
+    this.buildings.push({ x: crX, z: crZ, w: 18, d: 18, yaw: 0, color: '#e6dfc8' });
+
+    // Pinheiros-mansos nas arribas de Almada e Palmeiras ao longo da Costa da Caparica!
+    for (let px = -438; px <= -76; px += 38) {
+      if (Math.abs(px + 224) < 28 || Math.abs(px + 125) < 22) continue;
+      this.addPineTree(px, msY, 581, 1.05);
+    }
+    for (let pz = 626; pz <= 852; pz += 28) {
+      const palmH = msY - ((464 - 462) / 56) * 1.75;
+      this.addPalmTree(-463.5, palmH, pz, 0.98);
+    }
 
     const fctLawn = new THREE.Mesh(new THREE.PlaneGeometry(88, 44), this.materials.parkGrass);
     fctLawn.rotation.x = -Math.PI / 2;
@@ -4873,19 +5183,90 @@ export class World {
       const fg = new THREE.Group();
       const hull = new THREE.Mesh(
         new THREE.BoxGeometry(22, 3.2, 8.5),
-        new THREE.MeshStandardMaterial({ color: 0xe66424, roughness: 0.5 })
+        new THREE.MeshStandardMaterial({ color: 0xe66424, roughness: 0.45, metalness: 0.18 })
       );
       hull.position.y = 1.2;
       const cabin = new THREE.Mesh(
-        new THREE.BoxGeometry(15, 3.2, 7.2),
-        new THREE.MeshStandardMaterial({ color: 0xf5f5f5, roughness: 0.45 })
+        new THREE.BoxGeometry(15.5, 3.2, 7.2),
+        new THREE.MeshStandardMaterial({ color: 0xf5f5f5, roughness: 0.42 })
       );
       cabin.position.y = 4.2;
-      fg.add(hull, cabin);
+      const winBand = new THREE.Mesh(
+        new THREE.BoxGeometry(14.2, 1.15, 7.32),
+        new THREE.MeshStandardMaterial({ color: 0x26394d, emissive: 0xffd584, emissiveIntensity: 0.65, roughness: 0.2 })
+      );
+      winBand.position.y = 4.4;
+      const bridge = new THREE.Mesh(
+        new THREE.BoxGeometry(4.2, 1.9, 5.2),
+        new THREE.MeshStandardMaterial({ color: 0xf5f5f5, roughness: 0.4 })
+      );
+      bridge.position.set(0, 6.6, 0);
+      const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.16, 3.6, 6), this.materials.iron);
+      mast.position.set(0, 8.8, 0);
+      const wake = new THREE.Mesh(
+        new THREE.PlaneGeometry(18, 6.4),
+        new THREE.MeshBasicMaterial({ color: 0xdff2ff, transparent: true, opacity: 0.34, depthWrite: false })
+      );
+      wake.rotation.x = -Math.PI / 2;
+      wake.position.set(i === 0 ? -18 : 18, 0.08, 0);
+      fg.add(hull, cabin, winBand, bridge, mast, wake);
       fg.position.set(i === 0 ? -100 : 120, -0.6, 285 + i * 65);
       this.scene.add(fg);
-      this.ferries.push({ mesh: fg, dir: i === 0 ? 1 : -1, speed: 6 + i * 2 });
+      this.ferries.push({ mesh: fg, wake, dir: i === 0 ? 1 : -1, speed: 6 + i * 2 });
     }
+
+    // Terminal fluvial de Cacilhas na Margem Sul (entre as arribas em x = -107)
+    const cacPier = new THREE.Mesh(new THREE.BoxGeometry(16, 1.2, 16), this.materials.woodBoardwalk);
+    cacPier.position.set(-107, 0.2, 567);
+    const cacRoof = new THREE.Mesh(
+      new THREE.BoxGeometry(14, 0.7, 9),
+      new THREE.MeshStandardMaterial({ color: 0x1e4a73, roughness: 0.5 })
+    );
+    cacRoof.position.set(-107, 5.2, 571);
+    const cacSign = new THREE.Mesh(
+      new THREE.PlaneGeometry(11, 2.4),
+      new THREE.MeshBasicMaterial({ map: this.textures.signTex('#e66424', '#ffffff', 'CAIS DE CACILHAS', 'TRANSTEJO • ALMADA') })
+    );
+    cacSign.position.set(-107, 5.4, 566.4);
+    cacSign.rotation.y = Math.PI;
+    this.scene.add(cacPier, cacRoof, cacSign);
+
+    // 6 Veleiros e embarcações ancoradas junto à Ribeira das Naus / Terreiro do Paço
+    const boatHullColors = [0xf4f5f7, 0x1e3f66, 0xa82828, 0xf2eee4, 0x265c4b, 0xd4a448];
+    const boatSpots = [
+      [-155, 244, 0.35],
+      [-86, 248, -0.4],
+      [-32, 242, 0.2],
+      [38, 246, -0.25],
+      [96, 244, 0.55],
+      [164, 249, -0.5]
+    ];
+    boatSpots.forEach(([bx, bz, byaw], bi) => {
+      const bg = new THREE.Group();
+      const hull = new THREE.Mesh(
+        new THREE.BoxGeometry(3.2, 1.3, 9.2),
+        new THREE.MeshStandardMaterial({ color: boatHullColors[bi % boatHullColors.length], roughness: 0.42 })
+      );
+      hull.position.y = 0.25;
+      const cabin = new THREE.Mesh(
+        new THREE.BoxGeometry(2.4, 1.15, 4.2),
+        new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.4 })
+      );
+      cabin.position.set(0, 1.35, -0.4);
+      const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.12, 9.2, 6), this.materials.limestone);
+      mast.position.set(0, 5.2, 0.6);
+      const sail = new THREE.Mesh(
+        new THREE.ConeGeometry(2.1, 6.8, 3),
+        new THREE.MeshStandardMaterial({ color: 0xfaf7ef, roughness: 0.85, side: THREE.DoubleSide })
+      );
+      sail.scale.set(0.18, 1.0, 1.0);
+      sail.position.set(0, 5.4, -0.6);
+      bg.add(hull, cabin, mast, sail);
+      bg.position.set(bx, -1.05, bz);
+      bg.rotation.y = byaw;
+      this.scene.add(bg);
+      this.animatedMeshes.push({ type: 'boat', mesh: bg, baseY: -1.05, phase: bi * 1.15 });
+    });
   }
 
   sampleRampProfile(r, s) {
@@ -5087,15 +5468,21 @@ export class World {
     this.addStuntRamp(6, 'Salto das Docas de Alcântara', -167.5, 152, 3.8, 16, 0, 1.9, null, 'docks');
   }
 
-  addStreetLamp(x, z, withPointLight = false, baseY = null) {
+  addStreetLamp(x, z, withPointLight = false, baseY = null, yaw = 0) {
     const g = new THREE.Group();
-    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.18, 7.2, 6), this.materials.iron);
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.18, 7.2, 6), this.materials.iron);
     pole.position.y = 3.6;
     g.add(pole);
 
+    const arm = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.14, 0.14), this.materials.iron);
+    arm.position.set(0.52, 7.22, 0);
+    const cap = new THREE.Mesh(new THREE.ConeGeometry(0.46, 0.34, 8), this.materials.iron);
+    cap.position.set(1.05, 7.36, 0);
+    g.add(arm, cap);
+
     const bulbMat = new THREE.MeshStandardMaterial({ color: 0xffeba8, emissive: 0xffc864, emissiveIntensity: 0.4 });
-    const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.38, 8, 8), bulbMat);
-    bulb.position.y = 7.3;
+    const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.32, 8, 8), bulbMat);
+    bulb.position.set(1.05, 7.05, 0);
     g.add(bulb);
 
     const cone = new THREE.Mesh(
@@ -5109,39 +5496,44 @@ export class World {
         blending: THREE.AdditiveBlending
       })
     );
-    cone.position.y = 3.6;
+    cone.position.set(1.05, 3.55, 0);
     cone.visible = false;
     g.add(cone);
 
     let pointLight = null;
     if (withPointLight) {
       pointLight = new THREE.PointLight(0xffcb78, 0.3, 30);
-      pointLight.position.y = 7.0;
+      pointLight.position.set(1.05, 6.9, 0);
       g.add(pointLight);
     }
 
     const sy = baseY !== null ? baseY : this.getStaticSurfaceHeight(x, z);
     g.position.set(x, sy, z);
+    g.rotation.y = yaw;
     this.scene.add(g);
     this.streetLights.push({ bulbMat, cone, pointLight });
   }
 
   addTrafficLight(x, z, axis) {
     const g = new THREE.Group();
-    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.15, 5.8, 6), this.materials.iron);
-    pole.position.y = 2.9;
-    const box = new THREE.Mesh(new THREE.BoxGeometry(0.6, 1.6, 0.6), new THREE.MeshStandardMaterial({ color: 0x16171c }));
-    box.position.y = 5.3;
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.16, 6.1, 6), this.materials.iron);
+    pole.position.y = 3.05;
+    const arm = new THREE.Mesh(new THREE.BoxGeometry(2.35, 0.16, 0.16), this.materials.iron);
+    arm.position.set(-1.1, 5.95, 0);
+    const box = new THREE.Mesh(new THREE.BoxGeometry(0.62, 1.65, 0.62), new THREE.MeshStandardMaterial({ color: 0x16171c }));
+    box.position.set(-2.15, 5.25, 0);
+    const hood = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.12, 0.82), new THREE.MeshStandardMaterial({ color: 0x101116 }));
+    hood.position.set(-2.15, 6.12, 0.12);
     const redMat = new THREE.MeshStandardMaterial({ color: 0x550000, emissive: 0xff2222, emissiveIntensity: 0.1 });
     const yellowMat = new THREE.MeshStandardMaterial({ color: 0x554400, emissive: 0xffcc22, emissiveIntensity: 0.1 });
     const greenMat = new THREE.MeshStandardMaterial({ color: 0x005511, emissive: 0x22ee55, emissiveIntensity: 2.0 });
     const r = new THREE.Mesh(new THREE.SphereGeometry(0.19, 6, 6), redMat);
-    r.position.set(0, 5.8, 0.26);
+    r.position.set(-2.15, 5.75, 0.27);
     const y = new THREE.Mesh(new THREE.SphereGeometry(0.19, 6, 6), yellowMat);
-    y.position.set(0, 5.3, 0.26);
+    y.position.set(-2.15, 5.25, 0.27);
     const gr = new THREE.Mesh(new THREE.SphereGeometry(0.19, 6, 6), greenMat);
-    gr.position.set(0, 4.8, 0.26);
-    g.add(pole, box, r, y, gr);
+    gr.position.set(-2.15, 4.75, 0.27);
+    g.add(pole, arm, box, hood, r, y, gr);
     if (axis === 'ew') g.rotation.y = Math.PI / 2;
     g.position.set(x, this.getStaticSurfaceHeight(x, z), z);
     this.scene.add(g);
@@ -5190,8 +5582,46 @@ export class World {
 
     for (let x = -280; x <= 280; x += 52) {
       this.addStreetLamp(x, 217, x === 0 || x === 104 || x === -156);
-      if (Math.abs(x) > 48) this.addInstancedTree(x + 18, this.roadHeights.sidewalk, 217.5, 0.9, 0x366d2e);
+      if (Math.abs(x) > 48) {
+        if ((Math.abs(x) / 52) % 2 === 0) {
+          this.addPalmTree(x + 18, this.roadHeights.sidewalk, 217.6, 0.96);
+        } else {
+          this.addInstancedTree(x + 18, this.roadHeights.sidewalk, 217.5, 0.9, 0x366d2e);
+        }
+      }
     }
+
+    // Quiosques ribeirinhos & pilaretes na Ribeira das Naus
+    this.addLisbonKiosk(-50, this.roadHeights.sidewalk, 217.8, 0x1b4d36);
+    this.addLisbonKiosk(52, this.roadHeights.sidewalk, 217.8, 0x234466);
+    for (let bx = -270; bx <= 270; bx += 14) {
+      if (Math.abs(bx) < 12) continue;
+      this.instancer.add('urbanProp', bx, this.roadHeights.sidewalk + 0.4, 216.0, 0.16, 0.8, 0.16, 0, 0x2a2f38);
+    }
+
+    // Abrigos de paragem de autocarro/elétrico (Carris) em passeios largos
+    const shelterSpots = [
+      [-86, 217.2, 0],
+      [96, 217.2, 0],
+      [-16, -92, Math.PI / 2],
+      [16, -92, -Math.PI / 2],
+      [-430, 742, Math.PI / 2],
+      [-350, 796, 0]
+    ];
+    for (const [sx, sz, syaw] of shelterSpots) {
+      const baseY = sz > 580 ? 10 : 0;
+      if (this.isInKeepoutZone(sx, sz, 2.5, baseY)) continue;
+      const shY = this.getStaticSurfaceHeight(sx, sz, baseY);
+      this.instancer.add('urbanProp', sx, shY + 2.45, sz, 4.2, 0.16, 1.5, syaw, 0x2c3440);
+      this.instancer.add('urbanProp', sx, shY + 1.25, sz, 4.0, 2.3, 0.12, syaw, 0x7aa2bf);
+      this.instancer.add('urbanProp', sx, shY + 0.45, sz, 2.6, 0.45, 0.52, syaw, 0x6b482b);
+    }
+
+    // Pinheiros-mansos no Parque Eduardo VII
+    for (const [ex, ez] of [[-28, -305], [-38, -335], [22, -312], [32, -342]]) {
+      this.addPineTree(ex, 0.02, ez, 1.05);
+    }
+
     this.addStreetLamp(70, -290, true);
     this.addStreetLamp(-110, -240, true);
     this.addStreetLamp(-372, 800, true);
@@ -5572,7 +6002,10 @@ export class World {
 
     for (const f of this.ferries) {
       f.mesh.position.x += f.dir * f.speed * dt;
-      if (f.mesh.position.x > 340 || f.mesh.position.x < -340) f.dir *= -1;
+      if (f.mesh.position.x > 340 || f.mesh.position.x < -340) {
+        f.dir *= -1;
+        if (f.wake) f.wake.position.x = -f.dir * 18;
+      }
     }
 
     for (const c of this.clouds) {
