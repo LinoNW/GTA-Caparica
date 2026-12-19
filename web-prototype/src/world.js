@@ -373,8 +373,55 @@ export class World {
     );
     inst.registerBucket(
       'treeCanopy',
-      this.unitCrown,
-      new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.86 }),
+      new THREE.IcosahedronGeometry(1, 1),
+      new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        bumpMap: this.textures.grassBump,
+        bumpScale: 0.08,
+        roughness: 0.86
+      }),
+      true,
+      true
+    );
+    inst.registerBucket(
+      'palmTrunk',
+      new THREE.CylinderGeometry(0.16, 0.28, 1, 7),
+      new THREE.MeshStandardMaterial({ color: 0x735438, roughness: 0.92 }),
+      true,
+      false
+    );
+    inst.registerBucket(
+      'palmFrond',
+      new THREE.BoxGeometry(0.42, 0.06, 2.5),
+      new THREE.MeshStandardMaterial({ color: 0x3a782c, roughness: 0.8 }),
+      true,
+      true
+    );
+    inst.registerBucket(
+      'bridgeTruss',
+      this.unitBox,
+      this.materials.bridgeRed,
+      false,
+      true
+    );
+    inst.registerBucket(
+      'urbanProp',
+      this.unitBox,
+      new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.62, metalness: 0.32 }),
+      true,
+      true
+    );
+    inst.registerBucket(
+      'umbrellaCanopy',
+      new THREE.ConeGeometry(1.55, 0.55, 8),
+      new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85 }),
+      true,
+      true
+    );
+    inst.registerBucket(
+      'cliffRockProp',
+      new THREE.DodecahedronGeometry(1, 0),
+      this.materials.cliff,
       true,
       true
     );
@@ -2228,10 +2275,198 @@ export class World {
     });
   }
 
+  createWaterMaterial(isOcean = false) {
+    const mat = new THREE.ShaderMaterial({
+      transparent: true,
+      fog: false,
+      uniforms: {
+        uTime: { value: 0 },
+        uIsOcean: { value: isOcean ? 1.0 : 0.0 },
+        uSunDir: { value: new THREE.Vector3(-0.5, 0.45, 0.4).normalize() },
+        uSunColor: { value: new THREE.Color(0xffbd70) },
+        uSkyColor: { value: new THREE.Color(0xf5a964) },
+        uDeepColor: { value: new THREE.Color(isOcean ? 0x0c3457 : 0x123e5c) },
+        uShallowColor: { value: new THREE.Color(isOcean ? 0x207496 : 0x266c85) },
+        uFogColor: { value: new THREE.Color(0xd98745) },
+        uFogDensity: { value: 0.00105 }
+      },
+      vertexShader: `
+        uniform float uTime;
+        uniform float uIsOcean;
+        varying vec3 vWorldPos;
+        void main() {
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          float amp = mix(0.10, 0.24, uIsOcean);
+          float damp = 1.0;
+          if (uIsOcean < 0.5) {
+            float dNorth = smoothstep(221.0, 232.0, wp.z);
+            float dSouth = 1.0 - smoothstep(554.0, 572.0, wp.z);
+            damp = dNorth * dSouth;
+          } else {
+            damp = 1.0 - smoothstep(-524.0, -498.0, wp.x);
+          }
+          float w1 = sin(wp.x * 0.085 + uTime * 1.45) * 0.45;
+          float w2 = cos(wp.z * 0.095 - uTime * 1.15) * 0.35;
+          float w3 = sin((wp.x * 0.14 - wp.z * 0.11) + uTime * 2.05) * 0.20;
+          wp.y += (w1 + w2 + w3) * amp * damp;
+          vWorldPos = wp.xyz;
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: `
+        uniform float uTime;
+        uniform float uIsOcean;
+        uniform vec3 uSunDir;
+        uniform vec3 uSunColor;
+        uniform vec3 uSkyColor;
+        uniform vec3 uDeepColor;
+        uniform vec3 uShallowColor;
+        uniform vec3 uFogColor;
+        uniform float uFogDensity;
+        varying vec3 vWorldPos;
+
+        void main() {
+          vec2 p = vWorldPos.xz;
+          float t = uTime;
+
+          float dx = 0.0;
+          float dz = 0.0;
+          float s1 = cos(p.x * 0.22 + p.y * 0.09 + t * 1.9);
+          dx += s1 * 0.042; dz += s1 * 0.018;
+          float s2 = cos(-p.x * 0.14 + p.y * 0.27 - t * 1.5);
+          dx += -s2 * 0.025; dz += s2 * 0.046;
+          float s3 = cos(p.x * 0.48 - p.y * 0.36 + t * 2.6);
+          dx += s3 * 0.028; dz += -s3 * 0.022;
+          float s4 = cos(p.x * 0.92 + p.y * 0.84 - t * 3.1);
+          dx += s4 * 0.016; dz += s4 * 0.014;
+          float s5 = cos(-p.x * 1.45 + p.y * 1.15 + t * 3.8);
+          dx += -s5 * 0.011; dz += s5 * 0.009;
+
+          float chop = mix(1.0, 1.45, uIsOcean);
+          vec3 N = normalize(vec3(-dx * chop, 1.0, -dz * chop));
+          vec3 V = normalize(cameraPosition - vWorldPos);
+          vec3 L = normalize(uSunDir);
+
+          float ndv = max(dot(N, V), 0.0);
+          float fresnel = clamp(0.06 + 0.94 * pow(1.0 - ndv, 4.0), 0.0, 1.0);
+
+          float shallow = 0.0;
+          float foam = 0.0;
+          if (uIsOcean < 0.5) {
+            float nearNorth = 1.0 - smoothstep(221.0, 244.0, vWorldPos.z);
+            float nearSouth = smoothstep(536.0, 560.0, vWorldPos.z);
+            shallow = clamp(nearNorth + nearSouth, 0.0, 1.0);
+            float lapN = (1.0 - smoothstep(222.0, 226.5, vWorldPos.z)) * (0.55 + 0.45 * sin(p.x * 0.35 + t * 2.8));
+            float lapS = smoothstep(549.0, 558.0, vWorldPos.z) * (0.5 + 0.5 * sin(p.x * 0.30 - t * 2.4));
+            foam = clamp((lapN + lapS) * 0.55, 0.0, 0.72);
+          } else {
+            shallow = smoothstep(-545.0, -500.0, vWorldPos.x);
+            float surfPhase = sin(vWorldPos.x * 0.42 - t * 2.5 + sin(vWorldPos.z * 0.07) * 1.6);
+            float surfLines = smoothstep(0.62, 0.96, surfPhase) * smoothstep(-534.0, -505.0, vWorldPos.x);
+            float shoreEdge = smoothstep(-514.0, -503.0, vWorldPos.x) * (0.65 + 0.35 * sin(vWorldPos.z * 0.25 + t * 3.0));
+            foam = clamp(surfLines * 0.68 + shoreEdge * 0.88, 0.0, 0.94);
+          }
+
+          vec3 waterBody = mix(uDeepColor, uShallowColor, shallow * 0.75);
+          vec3 col = mix(waterBody, uSkyColor, fresnel * 0.72);
+
+          vec3 H = normalize(L + V);
+          float ndh = max(dot(N, H), 0.0);
+          float specSharp = pow(ndh, 190.0) * 1.85;
+          float specBroad = pow(ndh, 24.0) * 0.26;
+          col += uSunColor * (specSharp + specBroad);
+
+          vec3 foamColor = mix(vec3(0.88, 0.93, 0.97), uSkyColor * 0.55 + vec3(0.45), 0.35);
+          col = mix(col, foamColor, foam);
+
+          float fogDist = length(vWorldPos - cameraPosition);
+          float fogFactor = 1.0 - exp(-uFogDensity * uFogDensity * fogDist * fogDist);
+          col = mix(col, uFogColor, clamp(fogFactor, 0.0, 1.0));
+
+          float alpha = mix(0.93, 0.98, clamp(foam + fresnel * 0.4, 0.0, 1.0));
+          gl_FragColor = vec4(col, alpha);
+          #include <tonemapping_fragment>
+          #include <encodings_fragment>
+        }
+      `
+    });
+    this.waterMaterials.push(mat);
+    return mat;
+  }
+
+  createDistantRidge(cx, cz, width, depth, peakH, seedOffset = 0, baseY = -2.0) {
+    const geo = new THREE.PlaneGeometry(width, depth, 28, 12);
+    geo.rotateX(-Math.PI / 2);
+    const pos = geo.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      const lx = pos.getX(i);
+      const lz = pos.getZ(i);
+      const nx = lx / (width * 0.5);
+      const nz = lz / (depth * 0.5);
+      const envX = Math.max(0, 1 - nx * nx);
+      const envZ = Math.max(0, 1 - nz * nz);
+      const n1 = Math.sin(lx * 0.012 + seedOffset) * 0.5 + 0.5;
+      const n2 = Math.cos(lz * 0.018 - lx * 0.007 + seedOffset * 1.7) * 0.5 + 0.5;
+      const n3 = Math.sin((lx + lz) * 0.025 + seedOffset * 2.3) * 0.25 + 0.75;
+      const h = envX * envZ * peakH * (0.45 + 0.55 * n1 * n2) * n3;
+      pos.setY(i, h);
+    }
+    geo.computeVertexNormals();
+    const mesh = new THREE.Mesh(geo, this.materials.distantHills);
+    mesh.position.set(cx, baseY, cz);
+    mesh.receiveShadow = false;
+    mesh.castShadow = false;
+    this.scene.add(mesh);
+  }
+
+  createCliffStrip(x1, z1, x2, z2, topY, botY, outX, outZ, segs = 16) {
+    const pos = [];
+    const uv = [];
+    const idx = [];
+    const totalLen = Math.hypot(x2 - x1, z2 - z1) || 1;
+    for (let i = 0; i <= segs; i++) {
+      const t = i / segs;
+      const bx = x1 + (x2 - x1) * t;
+      const bz = z1 + (z2 - z1) * t;
+      const jitterMid = Math.sin(t * Math.PI * 5.0 + x1 * 0.1) * 2.2;
+      const jitterBot = Math.cos(t * Math.PI * 7.0 + z1 * 0.1) * 3.0;
+      const u = (t * totalLen) / 28.0;
+      // Top rim
+      pos.push(bx, topY, bz);
+      uv.push(u, 1);
+      // Mid rocky ledge
+      pos.push(bx + outX * 0.52 + outX * 0.08 * Math.sign(jitterMid), (topY + botY) * 0.52 + jitterMid * 0.22, bz + outZ * 0.52 + jitterMid * 0.45);
+      uv.push(u, 0.5);
+      // Base entering water/ground
+      pos.push(bx + outX + jitterBot * (outX !== 0 ? 0.2 : 0.05), botY, bz + outZ + jitterBot * (outZ !== 0 ? 0.2 : 0.05));
+      uv.push(u, 0);
+    }
+    for (let i = 0; i < segs; i++) {
+      const a = i * 3;
+      const b = (i + 1) * 3;
+      idx.push(a, a + 1, b, b, a + 1, b + 1);
+      idx.push(a + 1, a + 2, b + 1, b + 1, a + 2, b + 2);
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    geo.setIndex(idx);
+    geo.computeVertexNormals();
+    const mesh = new THREE.Mesh(geo, this.materials.cliff);
+    mesh.receiveShadow = true;
+    this.scene.add(mesh);
+    return mesh;
+  }
+
   buildGroundAndWater() {
     const cityFloor = new THREE.Mesh(
       new THREE.PlaneGeometry(880, 720),
-      new THREE.MeshStandardMaterial({ map: this.textures.calcada, roughness: 0.92 })
+      new THREE.MeshStandardMaterial({
+        map: this.textures.calcada,
+        bumpMap: this.textures.calcadaBump,
+        bumpScale: 0.04,
+        roughness: 0.92
+      })
     );
     cityFloor.rotation.x = -Math.PI / 2;
     cityFloor.position.set(0, this.roadHeights.terrain, -135);
@@ -2240,30 +2475,44 @@ export class World {
 
     const seawall = new THREE.Mesh(new THREE.BoxGeometry(860, 2.4, 4.2), this.materials.stone);
     seawall.position.set(0, -0.7, 222);
+    seawall.receiveShadow = true;
     this.scene.add(seawall);
 
-    const tejo = new THREE.Mesh(
-      new THREE.PlaneGeometry(1500, 405),
-      new THREE.MeshStandardMaterial({
-        color: 0x165f8a,
-        roughness: 0.18,
-        metalness: 0.42,
-        transparent: true,
-        opacity: 0.94
-      })
+    // Leito escuro sob o Tejo e Atlântico para dar profundidade natural nas margens
+    const riverbed = new THREE.Mesh(
+      new THREE.PlaneGeometry(1850, 440),
+      new THREE.MeshStandardMaterial({ color: 0x0b1c26, roughness: 1.0 })
     );
-    tejo.rotation.x = -Math.PI / 2;
-    tejo.position.set(-80, -1.2, 415);
-    this.scene.add(tejo);
-    this.animatedMeshes.push({ type: 'ocean', mesh: tejo });
+    riverbed.rotation.x = -Math.PI / 2;
+    riverbed.position.set(-80, -3.4, 415);
+    this.scene.add(riverbed);
 
-    const atlantic = new THREE.Mesh(
-      new THREE.PlaneGeometry(260, 480),
-      new THREE.MeshStandardMaterial({ color: 0x125a88, roughness: 0.22, metalness: 0.35 })
+    const tejoMat = this.createWaterMaterial(false);
+    const tejo = new THREE.Mesh(new THREE.PlaneGeometry(1800, 405, 96, 36), tejoMat);
+    tejo.rotation.x = -Math.PI / 2;
+    tejo.position.set(-80, -1.15, 415);
+    this.scene.add(tejo);
+
+    const seabed = new THREE.Mesh(
+      new THREE.PlaneGeometry(680, 660),
+      new THREE.MeshStandardMaterial({ color: 0x0a2233, roughness: 1.0 })
     );
+    seabed.rotation.x = -Math.PI / 2;
+    seabed.position.set(-820, 6.2, 738);
+    this.scene.add(seabed);
+
+    const atlanticMat = this.createWaterMaterial(true);
+    const atlantic = new THREE.Mesh(new THREE.PlaneGeometry(660, 620, 64, 56), atlanticMat);
     atlantic.rotation.x = -Math.PI / 2;
-    atlantic.position.set(-595, 8.6, 725);
+    atlantic.position.set(-820, 8.65, 738);
     this.scene.add(atlantic);
+
+    // Silhuetas de serras e colinas no horizonte (Monsanto/Sintra a NW, Oriental a NE, Arrábida a SE)
+    this.createDistantRidge(-340, -610, 820, 290, 74, 1.1, -2.0);
+    this.createDistantRidge(260, -600, 740, 270, 58, 2.7, -2.0);
+    this.createDistantRidge(-640, -190, 320, 680, 64, 4.2, -2.0);
+    this.createDistantRidge(625, -90, 320, 660, 52, 5.5, -2.0);
+    this.createDistantRidge(195, 785, 460, 390, 82, 7.1, 2.0);
   }
 
   compilePlanarGraph(rawPaths) {
@@ -4200,23 +4449,133 @@ export class World {
       this.scene.add(rail);
     }
 
-    // Planalto da Margem Sul (terreno base em Y = 10.0m)
+    // Planalto da Margem Sul (terreno base em Y = 10.0m, termina em x = -462 onde começa a praia)
     const msY = 10;
     const msBase = new THREE.Mesh(
-      new THREE.BoxGeometry(460, 14, 325),
-      new THREE.MeshStandardMaterial({ map: this.textures.calcada, roughness: 0.92 })
+      new THREE.BoxGeometry(412, 14, 325),
+      new THREE.MeshStandardMaterial({
+        map: this.textures.calcada,
+        bumpMap: this.textures.calcadaBump,
+        bumpScale: 0.04,
+        roughness: 0.92
+      })
     );
-    msBase.position.set(-280, msY - 7, 738);
+    msBase.position.set(-256, msY - 7, 738);
     msBase.receiveShadow = true;
     this.scene.add(msBase);
 
-    const caparicaBeach = new THREE.Mesh(
-      new THREE.PlaneGeometry(42, 325),
-      this.materials.beachOverlay
-    );
-    caparicaBeach.rotation.x = -Math.PI / 2;
-    caparicaBeach.position.set(-484, msY + this.roadHeights.plazaOverlay, 738);
+    // Arribas naturais de Almada viradas ao Rio Tejo (esconde a parede vertical do planalto!)
+    this.createCliffStrip(-462, 575.5, -240, 575.5, msY, -1.8, 0, -21.5, 14);
+    this.createCliffStrip(-208, 575.5, -120, 575.5, msY, -1.8, 0, -20.5, 8);
+    this.createCliffStrip(-94, 575.5, -50, 575.5, msY, -1.8, 0, -20.0, 5);
+    // Encosta oriental de Almada
+    this.createCliffStrip(-50, 575.5, -50, 900.5, msY, -1.8, 19.0, 0, 14);
+
+    // Pedregulhos e vegetação costeira ao longo do topo das Arribas de Almada
+    for (let cx = -445; cx <= -65; cx += 24) {
+      if (Math.abs(cx + 224) < 22 || (cx > -122 && cx < -92)) continue;
+      this.instancer.add('cliffRockProp', cx, msY - 1.2, 569 + Math.sin(cx * 0.2) * 2.5, 2.8 + (Math.abs(cx) % 3), 2.1, 2.4, cx * 0.3);
+    }
+
+    // Praia da Costa da Caparica (areal inclinado jogável de x = -462 até ao Atlântico em x = -518!)
+    const beachGeo = new THREE.PlaneGeometry(56, 325, 16, 44);
+    beachGeo.rotateX(-Math.PI / 2);
+    const bPos = beachGeo.attributes.position;
+    for (let i = 0; i < bPos.count; i++) {
+      const lx = bPos.getX(i); // -28 .. +28 -> world x = -490 + lx (-518 .. -462)
+      const lz = bPos.getZ(i);
+      const tWest = (28 - lx) / 56; // 0 em x=-462 (topo), 1 em x=-518 (submerso)
+      let y = msY + 0.012 - tWest * 1.75;
+      // Dunas costeiras suaves junto ao passadiço (x ≈ -464..-472)
+      if (tWest > 0.04 && tWest < 0.22) {
+        y += Math.sin(((tWest - 0.04) / 0.18) * Math.PI) * (0.28 + 0.16 * Math.sin(lz * 0.09));
+      }
+      bPos.setY(i, y);
+    }
+    beachGeo.computeVertexNormals();
+    const caparicaBeach = new THREE.Mesh(beachGeo, this.materials.beachSand);
+    caparicaBeach.position.set(-490, 0, 738);
+    caparicaBeach.receiveShadow = true;
     this.scene.add(caparicaBeach);
+
+    // Passadiço de madeira da Costa da Caparica (x = -467, z = 615..858)
+    const passadicoY = msY - ((467 - 462) / 56) * 1.75 + 0.14;
+    const passadico = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.22, 243), this.materials.woodBoardwalk);
+    passadico.position.set(-467, passadicoY - 0.11, 736.5);
+    passadico.receiveShadow = true;
+    this.scene.add(passadico);
+    for (let pz = 618; pz <= 856; pz += 7) {
+      this.instancer.add('urbanProp', -465.5, passadicoY + 0.25, pz, 0.14, 0.65, 0.14, 0, 0x7b5c3e);
+      this.instancer.add('urbanProp', -468.5, passadicoY + 0.25, pz, 0.14, 0.65, 0.14, 0, 0x7b5c3e);
+    }
+    // 3 acessos transversais em madeira para o areal
+    for (const az of [652, 735, 818]) {
+      const rampW = new THREE.Mesh(new THREE.BoxGeometry(9.5, 0.18, 2.8), this.materials.woodBoardwalk);
+      rampW.position.set(-473.2, passadicoY - 0.22, az);
+      rampW.rotation.z = 0.032;
+      rampW.receiveShadow = true;
+      this.scene.add(rampW);
+    }
+
+    // Dois Pontões de Pedra da Costa da Caparica (quebra-mares icónicos a entrar no Atlântico!)
+    for (const gz of [675, 795]) {
+      const groyne = new THREE.Mesh(new THREE.BoxGeometry(48, 2.2, 6.2), this.materials.stone);
+      groyne.position.set(-514, 8.85, gz);
+      groyne.receiveShadow = true;
+      groyne.castShadow = true;
+      this.scene.add(groyne);
+      for (let gx = -492; gx >= -538; gx -= 4.2) {
+        const offZ = ((Math.abs(Math.round(gx)) % 3) - 1) * 2.2;
+        this.instancer.add('cliffRockProp', gx, 9.2 + Math.sin(gx * 0.4) * 0.25, gz + offZ, 1.9, 1.35, 2.0, gx * 0.5);
+      }
+      this.addBoxCollider(-506, -490, gz - 3.3, gz + 3.3, msY + 1.5, 'Pontão da Caparica', msY - 1.5);
+    }
+
+    // Guarda-sóis, espreguiçadeiras e 2 Apoios de Praia na Costa da Caparica
+    const umbColors = [0xd6453a, 0x1e73b8, 0xe8b236, 0x2c8c58, 0xd8c38a, 0xe06d2c];
+    let umbIdx = 0;
+    for (const [zA, zB] of [[632, 662], [696, 774], [812, 850]]) {
+      for (let uz = zA; uz <= zB; uz += 11) {
+        for (const ux of [-479, -489]) {
+          const sandH = msY - ((-462 - ux) / 56) * 1.75;
+          const jx = Math.sin(uz * 0.37 + ux) * 1.4;
+          const px = ux + jx;
+          this.instancer.add('urbanProp', px, sandH + 1.1, uz, 0.1, 2.2, 0.1, 0, 0x6b4c32);
+          this.instancer.add('umbrellaCanopy', px, sandH + 2.25, uz, 1.05, 1.0, 1.05, uz * 0.3, umbColors[umbIdx % umbColors.length]);
+          this.instancer.add('urbanProp', px + 1.15, sandH + 0.18, uz + 0.6, 1.7, 0.14, 0.72, 0.1, 0xf2eee4);
+          umbIdx++;
+        }
+      }
+    }
+    for (const [bxBar, bzBar, title] of [[-471.5, 702, 'BAR PRAIA NORTE'], [-471.5, 828, 'CAPARICA SURF BAR']]) {
+      const bh = msY - ((-462 - bxBar) / 56) * 1.75;
+      const barDeck = new THREE.Mesh(new THREE.BoxGeometry(7.2, 0.45, 10.5), this.materials.woodBoardwalk);
+      barDeck.position.set(bxBar, bh + 0.2, bzBar);
+      const barHut = new THREE.Mesh(
+        new THREE.BoxGeometry(4.4, 3.2, 6.2),
+        new THREE.MeshStandardMaterial({ color: 0x8f6b47, roughness: 0.85 })
+      );
+      barHut.position.set(bxBar + 0.8, bh + 1.9, bzBar);
+      barHut.castShadow = true;
+      const barRoof = new THREE.Mesh(
+        new THREE.BoxGeometry(6.4, 0.55, 8.6),
+        new THREE.MeshStandardMaterial({ color: 0xc9a96e, roughness: 0.92 })
+      );
+      barRoof.position.set(bxBar + 0.3, bh + 3.7, bzBar);
+      const barGlow = new THREE.Mesh(
+        new THREE.BoxGeometry(0.18, 0.35, 5.8),
+        this.materials.crownGlow
+      );
+      barGlow.position.set(bxBar - 1.45, bh + 3.2, bzBar);
+      const barSign = new THREE.Mesh(
+        new THREE.PlaneGeometry(5.6, 1.4),
+        new THREE.MeshBasicMaterial({ map: this.textures.signTex('#214b63', '#f7d16c', title, 'COSTA DA CAPARICA') })
+      );
+      barSign.position.set(bxBar - 1.5, bh + 3.85, bzBar);
+      barSign.rotation.y = -Math.PI / 2;
+      this.scene.add(barDeck, barHut, barRoof, barGlow, barSign);
+      this.addBoxCollider(bxBar - 1.6, bxBar + 3.1, bzBar - 3.2, bzBar + 3.2, bh + 4.2, title, bh);
+    }
 
     const tollRoof = new THREE.Mesh(
       new THREE.BoxGeometry(44, 1.8, 10),
@@ -5222,9 +5581,16 @@ export class World {
     }
 
     const t = performance.now() * 0.001;
+    for (const wm of this.waterMaterials) {
+      wm.uniforms.uTime.value = t;
+    }
     for (const item of this.animatedMeshes) {
       if (item.type === 'ocean') {
         item.mesh.position.y = -1.2 + Math.sin(t * 1.5) * 0.14;
+      } else if (item.type === 'boat') {
+        item.mesh.position.y = item.baseY + Math.sin(t * 1.45 + item.phase) * 0.12;
+        item.mesh.rotation.z = Math.sin(t * 1.2 + item.phase) * 0.045;
+        item.mesh.rotation.x = Math.cos(t * 0.95 + item.phase) * 0.025;
       } else if (item.type === 'marker') {
         item.mesh.rotation.y += dt * 2.2;
         item.mesh.scale.setScalar(1 + Math.sin(t * 4) * 0.07);
@@ -5305,6 +5671,16 @@ export class World {
     }
 
     const baseGround = z >= 580 ? 10 : 0;
+
+    // 2C. Praia inclinada e Passadiço da Costa da Caparica (x < -462)
+    if (z >= 576 && z <= 902 && x < -462) {
+      const beachT = Math.max(0, Math.min(1, (-462 - x) / 56));
+      let beachY = 10.0 - beachT * 1.75;
+      if (x >= -468.6 && x <= -465.4 && z >= 615 && z <= 858) {
+        beachY += 0.14;
+      }
+      return { y: beachY, onRamp: false };
+    }
 
     // 3. Aterragem em Helipontos / Telhados de Arranha-céus
     if (currentY > baseGround + 6) {
@@ -5450,7 +5826,7 @@ export class World {
         }
       }
     } else {
-      rx = Math.max(-468, Math.min(-95, rx));
+      rx = Math.max(-503, Math.min(-95, rx));
       rz = Math.min(858, rz);
     }
 
