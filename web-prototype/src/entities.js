@@ -197,6 +197,7 @@ export class EntityManager {
   createPlayer() {
     const start = this.world.playerStartPos || { x: 80, z: 184 };
     const { group, parts } = this.createHumanoidMesh(0xf2f2f2, 0x2b4b7c, 0x623c24, { hasGun: true });
+    group.rotation.order = 'YXZ';
     group.position.set(start.x, 0, start.z);
     this.scene.add(group);
 
@@ -211,6 +212,15 @@ export class EntityManager {
       vz: 0,
       yaw: 0,
       onGround: true,
+      isSwimming: false,
+      isUnderwater: false,
+      oxygen: 100,
+      maxOxygen: 100,
+      infiniteOxygen: false,
+      swimPhase: 0,
+      swimStrokeTimer: 0,
+      rippleTimer: 0,
+      canClimbLedge: null,
       health: 100,
       maxHealth: 100,
       armor: 50,
@@ -930,12 +940,25 @@ export class EntityManager {
     const exitZ = v.z + Math.sin(v.yaw) * 2.4;
     const res = this.world.resolveCircleCollision(exitX, exitZ, 0.55, v.y);
     const gInfo = this.world.getGroundHeight(res.x, res.z, v.y);
+    const waterY = this.world.getWaterLevel(res.x, res.z);
     p.x = res.x;
     p.z = res.z;
-    p.y = Math.max(gInfo.y, v.y);
     p.vx = 0;
     p.vy = 0;
     p.vz = 0;
+    if (waterY !== null && waterY - gInfo.y >= 0.95) {
+      p.y = waterY;
+      p.onGround = false;
+      p.isSwimming = true;
+      p.isUnderwater = false;
+      this.sound.playWaterSplash(0.7);
+      this.spawnWaterSplash(p.x, waterY, p.z, 6, 0.8);
+    } else {
+      p.y = Math.max(gInfo.y, v.y);
+      p.isSwimming = false;
+      p.isUnderwater = false;
+      p.canClimbLedge = null;
+    }
     p.vehicle = null;
     p.mesh.visible = true;
     p.mesh.position.set(p.x, p.y, p.z);
@@ -983,7 +1006,7 @@ export class EntityManager {
 
   fireWeapon(cameraYaw, cameraPitch) {
     const p = this.player;
-    if (p.isDead || p.isBusted || p.vehicle) return;
+    if (p.isDead || p.isBusted || p.vehicle || p.isSwimming) return;
     if (this.fireTimer > 0) return;
 
     const w = p.weapons[p.currentWeapon];
@@ -1290,6 +1313,63 @@ export class EntityManager {
     this.particles.push({ mesh: m, life: 0.35, maxLife: 0.35, vx: (Math.random() - 0.5) * 3, vy, vz: (Math.random() - 0.5) * 3, grow: 1.8 });
   }
 
+  spawnWaterRipple(x, waterY, z, maxGrow = 2.6) {
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(0.28, 0.44, 18),
+      new THREE.MeshBasicMaterial({
+        color: 0xdff6ff,
+        transparent: true,
+        opacity: 0.65,
+        side: THREE.DoubleSide,
+        depthWrite: false
+      })
+    );
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.set(x, waterY + 0.04, z);
+    this.scene.add(ring);
+    this.particles.push({ mesh: ring, life: 0.75, maxLife: 0.75, grow: maxGrow });
+  }
+
+  spawnWaterSplash(x, waterY, z, count = 8, power = 1.0) {
+    this.spawnWaterRipple(x, waterY, z, 4.2);
+    for (let i = 0; i < count; i++) {
+      const ang = Math.random() * Math.PI * 2;
+      const spd = (1.6 + Math.random() * 3.8) * Math.min(1.8, power);
+      const drop = new THREE.Mesh(
+        new THREE.SphereGeometry(0.14, 6, 6),
+        new THREE.MeshBasicMaterial({ color: 0xe0f7ff, transparent: true, opacity: 0.85 })
+      );
+      drop.position.set(x, waterY + 0.15, z);
+      this.scene.add(drop);
+      this.particles.push({
+        mesh: drop,
+        life: 0.55,
+        maxLife: 0.55,
+        vx: Math.cos(ang) * spd,
+        vy: (4 + Math.random() * 5) * power,
+        vz: Math.sin(ang) * spd,
+        gravity: 18
+      });
+    }
+  }
+
+  spawnUnderwaterBubble(x, y, z) {
+    const bubble = new THREE.Mesh(
+      new THREE.SphereGeometry(0.08, 6, 6),
+      new THREE.MeshBasicMaterial({ color: 0xcaf0f8, transparent: true, opacity: 0.7 })
+    );
+    bubble.position.set(x, y, z);
+    this.scene.add(bubble);
+    this.particles.push({
+      mesh: bubble,
+      life: 0.85,
+      maxLife: 0.85,
+      vx: (Math.random() - 0.5) * 0.4,
+      vy: 1.5,
+      vz: (Math.random() - 0.5) * 0.4
+    });
+  }
+
   spawnSkidMark(x, y, z, yaw) {
     const quad = new THREE.Mesh(
       new THREE.PlaneGeometry(0.32, 1.3),
@@ -1316,12 +1396,12 @@ export class EntityManager {
     }
   }
 
-  damagePlayer(amount) {
+  damagePlayer(amount, ignoreArmor = false) {
     const p = this.player;
     if (p.godMode || p.isDead || p.isBusted) return;
 
     let rem = amount;
-    if (p.armor > 0) {
+    if (!ignoreArmor && p.armor > 0) {
       const absorbed = Math.min(p.armor, rem);
       p.armor -= absorbed;
       rem -= absorbed;
@@ -1371,7 +1451,15 @@ export class EntityManager {
     p.vz = 0;
     p.policeSpotted = false;
     p.evadeProgress = 0;
-    p.mesh.rotation.x = 0;
+    p.isSwimming = false;
+    p.isUnderwater = false;
+    p.oxygen = p.maxOxygen;
+    p.canClimbLedge = null;
+    p.mesh.rotation.set(0, 0, 0);
+    p.parts.leftArm.rotation.set(0, 0, 0);
+    p.parts.rightArm.rotation.set(0, 0, 0);
+    p.parts.leftLeg.rotation.set(0, 0, 0);
+    p.parts.rightLeg.rotation.set(0, 0, 0);
     p.mesh.position.set(p.x, p.y, p.z);
     p.mesh.visible = true;
     this.ui.hideStatusOverlay();
@@ -1445,6 +1533,13 @@ export class EntityManager {
   updateOnFoot(dt, input, cameraYaw) {
     const p = this.player;
 
+    if (p.isSwimming) {
+      const waterY = this.world.getWaterLevel(p.x, p.z);
+      const gInfo = this.world.getGroundHeight(p.x, p.z, p.y);
+      this.updateSwimming(dt, input, cameraYaw, waterY, gInfo);
+      return;
+    }
+
     let moveF = 0;
     let moveR = 0;
     if (input.forward) moveF += 1;
@@ -1500,8 +1595,13 @@ export class EntityManager {
 
     // Ground Check com StepOffset (1.25m) e Ground Snapping contínuo em declives/pontes!
     const gInfo = this.world.getGroundHeight(p.x, p.z, p.y);
+    const waterY = this.world.getWaterLevel(p.x, p.z);
     const STEP_OFFSET = 1.25;
     const GROUND_SNAP = 0.85;
+
+    if (p.oxygen < p.maxOxygen) {
+      p.oxygen = Math.min(p.maxOxygen, p.oxygen + dt * 28);
+    }
 
     if (p.hasJetpack) {
       if (input.jump) p.vy = 12.5;
@@ -1533,6 +1633,35 @@ export class EntityManager {
           p.onGround = true;
         }
       }
+
+      // Entrada automática em modo natação ao atingir água funda
+      if (waterY !== null && (waterY - gInfo.y) >= 0.95 && p.y <= waterY - 0.75) {
+        p.isSwimming = true;
+        p.onGround = false;
+        const impact = Math.min(2.2, Math.max(0.5, Math.abs(p.vy) / 11));
+        this.sound.playWaterSplash(impact);
+        this.spawnWaterSplash(p.x, waterY, p.z, Math.round(6 + impact * 6), impact);
+        if (p.vy < -14) {
+          p.y = Math.max(gInfo.y + 0.6, waterY - 0.9);
+          p.vy *= 0.22;
+          p.isUnderwater = true;
+        } else {
+          p.y = waterY;
+          p.vy = 0;
+          p.isUnderwater = false;
+        }
+        this.updateSwimming(dt, input, cameraYaw, waterY, gInfo);
+        return;
+      }
+
+      // Ondulações ao andar na beira da praia / rampa rasa
+      if (waterY !== null && p.y < waterY - 0.08 && Math.hypot(p.vx, p.vz) > 0.6) {
+        p.rippleTimer -= dt;
+        if (p.rippleTimer <= 0) {
+          p.rippleTimer = 0.35;
+          this.spawnWaterRipple(p.x, waterY, p.z, 1.8);
+        }
+      }
     }
 
     const horizSpd = Math.hypot(p.vx, p.vz);
@@ -1540,13 +1669,15 @@ export class EntityManager {
     p.parts.leftLeg.rotation.x = swing;
     p.parts.rightLeg.rotation.x = -swing;
     p.parts.leftArm.rotation.x = -swing * 0.7;
+    p.parts.leftArm.rotation.z = 0;
+    p.parts.rightArm.rotation.z = 0;
     if (this.fireTimer <= 0) {
       p.parts.rightArm.rotation.x = input.fire ? -Math.PI * 0.5 : swing * 0.7;
     }
     p.parts.gunMesh.visible = p.currentWeapon >= 2;
 
     p.mesh.position.set(p.x, p.y, p.z);
-    p.mesh.rotation.y = p.yaw;
+    p.mesh.rotation.set(0, p.yaw, 0);
 
     // Pastelaria do Rossio restaura 100% de vida por $25
     const cb = this.world.cluckinBellPos;
@@ -1571,6 +1702,252 @@ export class EntityManager {
         this.ui.showNotification('DIVINA GULA — MONTE DA CAPARICA\nMenu Hambúrguer + Bebida (-$15)! Vida 100%, +50% Colete & Respeito +!');
       }
     }
+
+    this.sound.updateEngineSound(0, false);
+  }
+
+  updateSwimming(dt, input, cameraYaw, waterY, gInfo) {
+    const p = this.player;
+
+    // 1. Saída suave para terra firme (praia ou rampas dos cais)
+    if (waterY === null || (waterY - gInfo.y) < 0.78) {
+      p.isSwimming = false;
+      p.isUnderwater = false;
+      p.canClimbLedge = null;
+      p.y = gInfo.y;
+      p.vy = 0;
+      p.onGround = true;
+      p.mesh.rotation.set(0, p.yaw, 0);
+      p.parts.leftArm.rotation.set(0, 0, 0);
+      p.parts.rightArm.rotation.set(0, 0, 0);
+      p.parts.leftLeg.rotation.set(0, 0, 0);
+      p.parts.rightLeg.rotation.set(0, 0, 0);
+      p.mesh.position.set(p.x, p.y, p.z);
+      return;
+    }
+
+    // 2. Subir para o cais / paredão de Lisboa com [Espaço]
+    p.canClimbLedge = !p.isUnderwater ? this.world.findNearestClimbLedge(p.x, p.z, waterY) : null;
+    if (p.canClimbLedge && input.jump) {
+      p.x = p.canClimbLedge.x;
+      p.y = p.canClimbLedge.y;
+      p.z = p.canClimbLedge.z;
+      p.vx = 0;
+      p.vy = 0;
+      p.vz = 0;
+      p.isSwimming = false;
+      p.isUnderwater = false;
+      p.onGround = true;
+      p.canClimbLedge = null;
+      p.mesh.rotation.set(0, p.yaw, 0);
+      p.parts.leftArm.rotation.set(0, 0, 0);
+      p.parts.rightArm.rotation.set(0, 0, 0);
+      p.parts.leftLeg.rotation.set(0, 0, 0);
+      p.parts.rightLeg.rotation.set(0, 0, 0);
+      this.sound.playDiveSound(false);
+      p.mesh.position.set(p.x, p.y, p.z);
+      return;
+    }
+
+    // 3. Movimento horizontal relativo à câmara
+    let moveF = 0;
+    let moveR = 0;
+    if (input.forward) moveF += 1;
+    if (input.backward) moveF -= 1;
+    if (input.right) moveR += 1;
+    if (input.left) moveR -= 1;
+
+    const moving = moveF !== 0 || moveR !== 0;
+    const maxSpeed = p.isUnderwater ? (input.sprint ? 7.4 : 5.0) : (input.sprint ? 8.6 : 5.2);
+
+    if (moving) {
+      const fx = -Math.sin(cameraYaw);
+      const fz = -Math.cos(cameraYaw);
+      const rx = Math.cos(cameraYaw);
+      const rz = -Math.sin(cameraYaw);
+      let tx = fx * moveF + rx * moveR;
+      let tz = fz * moveF + rz * moveR;
+      const len = Math.hypot(tx, tz) || 1;
+      tx = (tx / len) * maxSpeed;
+      tz = (tz / len) * maxSpeed;
+
+      const accel = Math.min(1, dt * 5.5);
+      p.vx += (tx - p.vx) * accel;
+      p.vz += (tz - p.vz) * accel;
+
+      const targetYaw = Math.atan2(-p.vx, -p.vz);
+      let diff = targetYaw - p.yaw;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      p.yaw += diff * Math.min(1, dt * 8);
+    } else {
+      const damp = Math.pow(0.04, dt);
+      p.vx *= damp;
+      p.vz *= damp;
+    }
+
+    const res = this.world.resolveCircleCollision(p.x + p.vx * dt, p.z + p.vz * dt, 0.52, p.y);
+    if (res.collided && (res.nx || res.nz)) {
+      const vDotN = p.vx * res.nx + p.vz * res.nz;
+      if (vDotN < 0) {
+        p.vx -= res.nx * vDotN;
+        p.vz -= res.nz * vDotN;
+      }
+    }
+    p.x = res.x;
+    p.z = res.z;
+
+    // Re-amostra água e solo após movimento horizontal
+    const curWaterY = this.world.getWaterLevel(p.x, p.z);
+    const curGround = this.world.getGroundHeight(p.x, p.z, p.y);
+    if (curWaterY === null || (curWaterY - curGround.y) < 0.78) {
+      p.isSwimming = false;
+      p.isUnderwater = false;
+      p.canClimbLedge = null;
+      p.y = curGround.y;
+      p.vy = 0;
+      p.onGround = true;
+      p.mesh.rotation.set(0, p.yaw, 0);
+      p.parts.leftArm.rotation.set(0, 0, 0);
+      p.parts.rightArm.rotation.set(0, 0, 0);
+      p.parts.leftLeg.rotation.set(0, 0, 0);
+      p.parts.rightLeg.rotation.set(0, 0, 0);
+      p.mesh.position.set(p.x, p.y, p.z);
+      return;
+    }
+
+    // 4. Controlo vertical: superfície vs mergulho [C] / subir [Espaço]
+    if (!p.isUnderwater) {
+      if (input.crouch && (curWaterY - curGround.y) > 1.5) {
+        p.isUnderwater = true;
+        p.y = curWaterY - 0.65;
+        p.vy = -3.6;
+        this.sound.playDiveSound(true);
+        this.spawnWaterRipple(p.x, curWaterY, p.z, 2.8);
+      } else {
+        p.y += (curWaterY - p.y) * Math.min(1, dt * 10);
+        p.vy = 0;
+      }
+    } else {
+      let targetVy = 0.35;
+      if (input.jump) targetVy = 4.4;
+      else if (input.crouch) targetVy = -4.0;
+      p.vy += (targetVy - p.vy) * Math.min(1, dt * 6);
+      p.y += p.vy * dt;
+
+      const minDepthY = curGround.y + 0.55;
+      if (p.y < minDepthY) {
+        p.y = minDepthY;
+        p.vy = Math.max(0, p.vy);
+      }
+      if (p.y >= curWaterY - 0.32 && !input.crouch) {
+        p.isUnderwater = false;
+        p.y = curWaterY;
+        p.vy = 0;
+        this.sound.playDiveSound(false);
+        this.spawnWaterRipple(p.x, curWaterY, p.z, 3.0);
+      }
+    }
+
+    // 5. Oxigénio / fôlego e bolhas
+    if (p.isUnderwater) {
+      if (!p.godMode && !p.infiniteOxygen) {
+        p.oxygen = Math.max(0, p.oxygen - dt * 4.2);
+      }
+      if (p.oxygen <= 0) {
+        this.damagePlayer(15 * dt, true);
+      }
+      p.rippleTimer -= dt;
+      if (p.rippleTimer <= 0) {
+        p.rippleTimer = 0.28 + Math.random() * 0.22;
+        this.spawnUnderwaterBubble(
+          p.x + (Math.random() - 0.5) * 0.35,
+          p.y + 0.15,
+          p.z + (Math.random() - 0.5) * 0.35
+        );
+      }
+    } else {
+      p.oxygen = Math.min(p.maxOxygen, p.oxygen + dt * 28);
+    }
+
+    // 6. Som de braçada, ondulações e animação 3D de natação
+    p.parts.gunMesh.visible = false;
+    const horizSpd = Math.hypot(p.vx, p.vz);
+    p.swimPhase += dt * (horizSpd > 0.4 ? (input.sprint ? 9.5 : 5.6) : 2.6);
+    const ph = p.swimPhase;
+
+    if (horizSpd > 0.5) {
+      p.swimStrokeTimer -= dt;
+      if (p.swimStrokeTimer <= 0) {
+        p.swimStrokeTimer = input.sprint ? 0.34 : 0.58;
+        this.sound.playSwimStroke(input.sprint && !p.isUnderwater);
+        if (!p.isUnderwater) {
+          this.spawnWaterRipple(p.x, curWaterY, p.z, input.sprint ? 3.2 : 2.3);
+        }
+      }
+    } else if (!p.isUnderwater) {
+      p.rippleTimer -= dt;
+      if (p.rippleTimer <= 0) {
+        p.rippleTimer = 1.1;
+        this.spawnWaterRipple(p.x, curWaterY, p.z, 1.8);
+      }
+    }
+
+    let targetBodyPitch = -0.18;
+    let targetRoll = 0;
+    let meshY = curWaterY - 1.36;
+    let backOffset = 0.12;
+
+    if (!p.isUnderwater && horizSpd <= 0.45) {
+      // Flutuar parado (treading water)
+      targetBodyPitch = -0.18;
+      targetRoll = 0;
+      meshY = curWaterY - 1.36;
+      backOffset = 0.12;
+      p.parts.leftArm.rotation.x = -0.5 + Math.sin(ph) * 0.35;
+      p.parts.rightArm.rotation.x = -0.5 + Math.sin(ph + Math.PI) * 0.35;
+      p.parts.leftArm.rotation.z = 0.35;
+      p.parts.rightArm.rotation.z = -0.35;
+      p.parts.leftLeg.rotation.x = Math.sin(ph * 1.4) * 0.4;
+      p.parts.rightLeg.rotation.x = -Math.sin(ph * 1.4) * 0.4;
+    } else if (!p.isUnderwater && input.sprint) {
+      // Crawl rápido à superfície
+      targetBodyPitch = -1.30;
+      targetRoll = Math.sin(ph) * 0.16;
+      meshY = curWaterY - 0.44;
+      backOffset = 0.85;
+      p.parts.leftArm.rotation.x = -Math.PI * 0.5 + Math.sin(ph) * 1.35;
+      p.parts.rightArm.rotation.x = -Math.PI * 0.5 + Math.sin(ph + Math.PI) * 1.35;
+      p.parts.leftArm.rotation.z = 0.18;
+      p.parts.rightArm.rotation.z = -0.18;
+      p.parts.leftLeg.rotation.x = Math.sin(ph * 2) * 0.45;
+      p.parts.rightLeg.rotation.x = -Math.sin(ph * 2) * 0.45;
+    } else {
+      // Bruços à superfície ou mergulho subaquático
+      const diveTilt = p.isUnderwater ? Math.max(-0.35, Math.min(0.35, p.vy * 0.08)) : 0;
+      targetBodyPitch = (p.isUnderwater ? -1.35 : -1.16) + diveTilt;
+      targetRoll = 0;
+      meshY = p.isUnderwater ? p.y - 0.45 : curWaterY - 0.52;
+      backOffset = 0.82;
+      const sweep = Math.sin(ph);
+      p.parts.leftArm.rotation.x = -1.35 + sweep * 0.65;
+      p.parts.rightArm.rotation.x = -1.35 + sweep * 0.65;
+      p.parts.leftArm.rotation.z = 0.55 + Math.max(0, -Math.cos(ph)) * 0.65;
+      p.parts.rightArm.rotation.z = -p.parts.leftArm.rotation.z;
+      p.parts.leftLeg.rotation.x = Math.sin(ph) * 0.42;
+      p.parts.rightLeg.rotation.x = -Math.sin(ph) * 0.42;
+    }
+
+    p.mesh.rotation.order = 'YXZ';
+    const rotLerp = Math.min(1, dt * 10);
+    p.mesh.rotation.x += (targetBodyPitch - p.mesh.rotation.x) * rotLerp;
+    p.mesh.rotation.z += (targetRoll - p.mesh.rotation.z) * rotLerp;
+    p.mesh.rotation.y = p.yaw;
+    p.mesh.position.set(
+      p.x + Math.sin(p.yaw) * backOffset,
+      meshY,
+      p.z + Math.cos(p.yaw) * backOffset
+    );
 
     this.sound.updateEngineSound(0, false);
   }
@@ -1773,6 +2150,38 @@ export class EntityManager {
     p.z = v.z;
     p.yaw = v.yaw;
 
+    // Física hidrodinâmica se o veículo entrar no Rio Tejo ou Oceano Atlântico
+    const vWaterY = this.world.getWaterLevel(v.x, v.z);
+    if (vWaterY !== null && v.y < vWaterY) {
+      const subDepth = vWaterY - v.y;
+      v.vx *= Math.pow(0.18, dt);
+      v.vz *= Math.pow(0.18, dt);
+      v.rippleTimer = (v.rippleTimer || 0) - dt;
+      if (v.rippleTimer <= 0) {
+        v.rippleTimer = 0.25;
+        this.spawnWaterRipple(v.x, vWaterY, v.z, 3.6);
+      }
+      if (subDepth > 0.95) {
+        v.vy = Math.max(v.vy, -3.5);
+        v.waterFloodTimer = (v.waterFloodTimer || 0) + dt;
+        if (v.waterFloodTimer >= 0.55) {
+          v.waterFloodTimer = 0;
+          this.exitVehicle();
+          p.isSwimming = true;
+          p.isUnderwater = false;
+          p.y = vWaterY;
+          v.vx = 0;
+          v.vz = 0;
+          this.sound.playWaterSplash(1.2);
+          this.spawnWaterSplash(p.x, vWaterY, p.z, 10, 1.1);
+          this.ui.showNotification('VEÍCULO ALAGADO!\nSaíste a nadar antes do carro afundar!');
+          return;
+        }
+      }
+    } else {
+      v.waterFloodTimer = 0;
+    }
+
     // Verifica Hidrantes partidos pelo carro!
     for (const hy of this.world.hydrants) {
       if (!hy.broken && Math.hypot(v.x - hy.x, v.z - hy.z) < 2.2) {
@@ -1899,7 +2308,7 @@ export class EntityManager {
             v.speed = v.aiPolice ? (chasingLive ? 25 : 15) : 21;
             v.vx = -Math.sin(v.yaw) * v.speed;
             v.vz = -Math.cos(v.yaw) * v.speed;
-            const res = this.world.resolveCircleCollision(v.x + v.vx * dt, v.z + v.vz * dt, 1.9, v.y);
+            const res = this.world.resolveCircleCollision(v.x + v.vx * dt, v.z + v.vz * dt, 1.9, v.y, { keepOnLand: true });
             v.x = res.x;
             v.z = res.z;
           } else {
@@ -2183,7 +2592,8 @@ export class EntityManager {
               npc.x - Math.sin(npc.yaw) * moveSpeed * dt,
               npc.z - Math.cos(npc.yaw) * moveSpeed * dt,
               0.48,
-              npc.y
+              npc.y,
+              { keepOnLand: true }
             );
             npc.x = res.x;
             npc.z = res.z;
@@ -2211,7 +2621,8 @@ export class EntityManager {
                 npc.x - Math.sin(npc.yaw) * 4.5 * dt,
                 npc.z - Math.cos(npc.yaw) * 4.5 * dt,
                 0.48,
-                npc.y
+                npc.y,
+                { keepOnLand: true }
               );
               npc.x = res.x;
               npc.z = res.z;
@@ -2248,7 +2659,7 @@ export class EntityManager {
         }
 
         if (stepX !== 0 || stepZ !== 0) {
-          const res = this.world.resolveCircleCollision(npc.x + stepX * dt, npc.z + stepZ * dt, 0.48, npc.y);
+          const res = this.world.resolveCircleCollision(npc.x + stepX * dt, npc.z + stepZ * dt, 0.48, npc.y, { keepOnLand: true });
           npc.x = res.x;
           npc.z = res.z;
           npc.walkPhase += dt * 9;
@@ -2327,7 +2738,7 @@ export class EntityManager {
               npc.yaw = Math.atan2(-dx, -dz);
               const nextX = npc.x + (dx / distToNode) * spd * dt;
               const nextZ = npc.z + (dz / distToNode) * spd * dt;
-              const res = this.world.resolveCircleCollision(nextX, nextZ, 0.45, npc.y);
+              const res = this.world.resolveCircleCollision(nextX, nextZ, 0.45, npc.y, { keepOnLand: true });
 
               // Guarda rígida (NavMesh Area Mask): impede estritamente pisar a estrada fora de passadeiras!
               const allowCW = npc.navEdgeType === 'crosswalk';
@@ -2399,7 +2810,8 @@ export class EntityManager {
       if (v.aiPolice && !v.exploded) {
         const d = Math.hypot(v.x - p.x, v.z - p.z);
         if (d < nearestPoliceDist) nearestPoliceDist = d;
-        if (p.wantedLevel > 0 && d < 82 && Math.abs(v.y - p.y) < 14 && !this.world.isLineBlocked(v.x, v.z, p.x, p.z, p.y)) {
+        const detectRange = p.isUnderwater ? 16 : 82;
+        if (p.wantedLevel > 0 && d < detectRange && Math.abs(v.y - p.y) < 14 && !this.world.isLineBlocked(v.x, v.z, p.x, p.z, p.y)) {
           spotted = true;
         }
       }
@@ -2408,7 +2820,8 @@ export class EntityManager {
       if (!n.dead && (n.faction === 'police' || n.faction === 'swat')) {
         const d = Math.hypot(n.x - p.x, n.z - p.z);
         if (d < nearestPoliceDist) nearestPoliceDist = d;
-        if (p.wantedLevel > 0 && d < 62 && Math.abs(n.y - p.y) < 12 && !this.world.isLineBlocked(n.x, n.z, p.x, p.z, p.y)) {
+        const detectRange = p.isUnderwater ? 16 : 62;
+        if (p.wantedLevel > 0 && d < detectRange && Math.abs(n.y - p.y) < 12 && !this.world.isLineBlocked(n.x, n.z, p.x, p.z, p.y)) {
           spotted = true;
         }
       }
@@ -2469,7 +2882,7 @@ export class EntityManager {
     const activePoliceCars = this.vehicles.filter((v) => v.aiPolice && !v.exploded).length;
     if (p.wantedLevel >= 2 && activePoliceCars < Math.min(3, p.wantedLevel - 1)) {
       const ang = Math.random() * Math.PI * 2;
-      const res = this.world.resolveCircleCollision(p.x + Math.cos(ang) * 56, p.z + Math.sin(ang) * 56, 2.0, p.y);
+      const res = this.world.resolveCircleCollision(p.x + Math.cos(ang) * 56, p.z + Math.sin(ang) * 56, 2.0, p.y, { keepOnLand: true });
       this.spawnVehicle('police', res.x, res.z, 0, { aiPolice: true });
     }
   }

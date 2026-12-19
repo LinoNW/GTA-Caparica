@@ -20,6 +20,9 @@ class Game {
       hud: document.getElementById('hud'),
       clock: document.getElementById('clock'),
       healthBar: document.getElementById('health-bar'),
+      oxygenContainer: document.getElementById('oxygen-container'),
+      oxygenBar: document.getElementById('oxygen-bar'),
+      underwaterOverlay: document.getElementById('underwater-overlay'),
       armorBar: document.getElementById('armor-bar'),
       armorContainer: document.getElementById('armor-container'),
       money: document.getElementById('money-display'),
@@ -541,20 +544,33 @@ class Game {
     const baseDist = p.vehicle ? 9.6 : 5.4;
     const distMult = this.cameraDistMode === 1 ? 1.38 : this.cameraDistMode === 2 ? 0.72 : 1.0;
     const dist = baseDist * distMult;
-    const heightOffset = p.vehicle ? 3.2 : 2.15;
+    const heightOffset = p.vehicle ? 3.2 : p.isSwimming ? (p.isUnderwater ? 0.35 : 0.85) : 2.15;
 
     const targetX = p.x;
     const targetY = p.y + heightOffset;
     const targetZ = p.z;
 
     const rawCamX = targetX + Math.sin(this.cameraYaw) * Math.cos(this.cameraPitch) * dist;
-    const rawCamY = Math.max(p.y + 0.9, targetY + Math.sin(this.cameraPitch) * dist + 0.6);
+    let rawCamY = targetY + Math.sin(this.cameraPitch) * dist + 0.6;
+    if (p.isSwimming && !p.isUnderwater) {
+      rawCamY = Math.max(p.y + 0.45, rawCamY);
+    } else if (p.isUnderwater) {
+      const gCam = this.world.getGroundHeight(rawCamX, targetZ + Math.cos(this.cameraYaw) * Math.cos(this.cameraPitch) * dist, p.y);
+      rawCamY = Math.max(gCam.y + 0.45, rawCamY);
+    } else {
+      rawCamY = Math.max(p.y + 0.9, rawCamY);
+    }
     const rawCamZ = targetZ + Math.cos(this.cameraYaw) * Math.cos(this.cameraPitch) * dist;
 
     // Evita atravessar edifícios
     const safe = this.world.clipCameraPosition(targetX, targetY, targetZ, rawCamX, rawCamY, rawCamZ);
     this.camera.position.lerp(new THREE.Vector3(safe.x, safe.y, safe.z), Math.min(1, dt * 13));
     this.camera.lookAt(targetX, targetY - 0.35, targetZ);
+
+    // Overlay subaquático quando submerso ou câmara debaixo da superfície
+    const camWaterY = this.world.getWaterLevel(this.camera.position.x, this.camera.position.z);
+    const showUnderwater = p.isUnderwater || (camWaterY !== null && this.camera.position.y < camWaterY - 0.05);
+    this.dom.underwaterOverlay.classList.toggle('hidden', !showUnderwater);
 
     // FOV dinâmico em alta velocidade!
     const speedMag = p.vehicle ? Math.abs(p.vehicle.speed) : Math.hypot(p.vx, p.vz);
@@ -609,6 +625,10 @@ class Game {
     const p = this.entities.player;
     this.dom.clock.textContent = this.world.getFormattedClock();
     this.dom.healthBar.style.width = `${(p.health / p.maxHealth) * 100}%`;
+    const showOxygen = p.isSwimming && (p.isUnderwater || p.oxygen < p.maxOxygen - 0.5);
+    this.dom.oxygenContainer.classList.toggle('hidden', !showOxygen);
+    this.dom.oxygenBar.style.width = `${(p.oxygen / p.maxOxygen) * 100}%`;
+    this.dom.oxygenBar.classList.toggle('low', p.oxygen < 25);
     this.dom.armorContainer.style.display = p.armor > 0 ? 'block' : 'none';
     this.dom.armorBar.style.width = `${(p.armor / p.maxArmor) * 100}%`;
     this.dom.money.textContent = `$${String(Math.floor(p.money)).padStart(8, '0')}`;
@@ -663,7 +683,11 @@ class Game {
     }
     this.world.setWaypointBeacon(activeTarget);
 
-    this.dom.zoneName.textContent = this.world.getZoneName(p.x, p.z);
+    if (p.isSwimming && p.z > 224 && p.z < 576 && p.x >= -240 && p.x <= -208) {
+      this.dom.zoneName.textContent = 'Rio Tejo — Sob a Ponte 25 de Abril';
+    } else {
+      this.dom.zoneName.textContent = this.world.getZoneName(p.x, p.z);
+    }
     if (p.vehicle) {
       this.dom.vehicleName.textContent = p.vehicle.name;
       this.dom.vehicleName.classList.remove('hidden');
@@ -678,7 +702,13 @@ class Game {
 
     // Dicas contextuais
     let prompt = '';
-    if (!p.vehicle) {
+    if (p.isSwimming && !p.isUnderwater && p.canClimbLedge) {
+      prompt = 'Prime [Espaço] para subir para o cais  •  [Shift] Crawl Rápido  •  [C] Mergulhar';
+    } else if (p.isSwimming && !p.isUnderwater) {
+      prompt = '[WASD] Nadar  •  [Shift] Crawl Rápido  •  [C] Mergulhar';
+    } else if (p.isSwimming && p.isUnderwater) {
+      prompt = '[Espaço] Subir à Superfície  •  [C] Mergulhar Fundo';
+    } else if (!p.vehicle) {
       const am = this.world.ammuNationPos;
       if (Math.hypot(p.x - am.x, p.z - am.z) < 5) {
         prompt = 'Prime [B] para abrir a loja AMMU-NATION (Armas & Colete)';
@@ -732,13 +762,29 @@ class Game {
       ctx.fillRect(0, Math.max(0, tejoTopY), size, Math.min(size, tejoBotY) - Math.max(0, tejoTopY));
     }
 
-    // Praia da Costa da Caparica
+    // Praia da Costa da Caparica e Oceano Atlântico
     if (tejoBotY < size) {
-      const sandX = half + (-448 - p.x) * scale;
-      if (sandX > 0) {
-        ctx.fillStyle = '#d4bc84';
-        ctx.fillRect(0, Math.max(0, tejoBotY), sandX, size - Math.max(0, tejoBotY));
+      const seaX = half + (-490 - p.x) * scale;
+      const sandEndX = half + (-458 - p.x) * scale;
+      if (seaX > 0) {
+        ctx.fillStyle = '#125a88';
+        ctx.fillRect(0, Math.max(0, tejoBotY), seaX, size - Math.max(0, tejoBotY));
       }
+      if (sandEndX > Math.max(0, seaX)) {
+        const startX = Math.max(0, seaX);
+        ctx.fillStyle = '#d4bc84';
+        ctx.fillRect(startX, Math.max(0, tejoBotY), sandEndX - startX, size - Math.max(0, tejoBotY));
+      }
+    }
+
+    // Indicadores das rampas de acesso ao Rio Tejo no minimapa
+    ctx.fillStyle = '#cfc9bc';
+    for (const r of this.world.waterAccessRamps || []) {
+      const rx1 = half + (r.minX - p.x) * scale;
+      const ry1 = half + (r.zStart - p.z) * scale;
+      const rw = (r.maxX - r.minX) * scale;
+      const rh = (r.zEnd - r.zStart) * scale;
+      ctx.fillRect(rx1, ry1, rw, rh);
     }
 
     // Parques e Praças Verdes Poligonais!
