@@ -148,7 +148,7 @@ class Game {
 
   initSystems() {
     this.sound = new SoundManager();
-    this.world = new World(this.scene);
+    this.world = new World(this.scene, this.renderer);
 
     const uiCallbacks = {
       showNotification: (msg) => this.showNotification(msg),
@@ -764,15 +764,15 @@ class Game {
 
     // Praia da Costa da Caparica e Oceano Atlântico
     if (tejoBotY < size) {
-      const seaX = half + (-490 - p.x) * scale;
-      const sandEndX = half + (-458 - p.x) * scale;
+      const seaX = half + (-506 - p.x) * scale;
+      const sandEndX = Math.min(size, half + (-460 - p.x) * scale);
       if (seaX > 0) {
         ctx.fillStyle = '#125a88';
         ctx.fillRect(0, Math.max(0, tejoBotY), seaX, size - Math.max(0, tejoBotY));
       }
       if (sandEndX > Math.max(0, seaX)) {
         const startX = Math.max(0, seaX);
-        ctx.fillStyle = '#d4bc84';
+        ctx.fillStyle = '#d8c088';
         ctx.fillRect(startX, Math.max(0, tejoBotY), sandEndX - startX, size - Math.max(0, tejoBotY));
       }
     }
@@ -976,9 +976,9 @@ class Game {
 
     // Margem Sul (Almada, IC20, Monte da Caparica, FCT NOVA, Divina Gula)
     ctx.fillStyle = '#605e59';
-    ctx.fillRect(toX(-468), toY(582), 382 * scX, 292 * scY);
-    ctx.fillStyle = '#d4bc84';
-    ctx.fillRect(toX(-496), toY(582), 36 * scX, 292 * scY);
+    ctx.fillRect(toX(-462), toY(582), 376 * scX, 292 * scY);
+    ctx.fillStyle = '#d8c088';
+    ctx.fillRect(toX(-508), toY(582), 46 * scX, 292 * scY);
 
     // Parques e Praças Verdes Poligonais (13%+ dos quarteirões + Parque Eduardo VII!)
     ctx.fillStyle = '#33692c';
