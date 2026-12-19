@@ -1,0 +1,25 @@
+# C++ / CMake / Make build artifacts
+build/
+bin/
+*.o
+*.out
+*.exe
+*.app
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# .NET / C# build outputs
+tools/**/bin/
+tools/**/obj/
+online/**/bin/
+online/**/obj/
+
+# Local SQL databases
+*.sqlite
+*.db
+
+# macOS metadata
+.DS_Store
