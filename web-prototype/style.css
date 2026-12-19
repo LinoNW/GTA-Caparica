@@ -450,6 +450,34 @@ html, body {
   height: 11px;
 }
 
+.bar-wrap.oxygen-wrap {
+  background: #0d2738;
+  height: 11px;
+}
+
+#oxygen-bar {
+  height: 100%;
+  background: #38bdf8;
+  transition: width 0.12s linear;
+}
+
+#oxygen-bar.low {
+  animation: oxygenLow 0.45s infinite alternate;
+}
+
+@keyframes oxygenLow {
+  from { background: #38bdf8; }
+  to { background: #ef4444; }
+}
+
+#underwater-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 5;
+  pointer-events: none;
+  background: radial-gradient(circle at center, rgba(14, 95, 138, 0.18), rgba(6, 36, 62, 0.48));
+}
+
 #armor-bar {
   height: 100%;
   background: #e1e6ef;

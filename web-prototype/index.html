@@ -46,6 +46,7 @@
           <ul>
             <li><span>WASD / Setas</span> Mover CJ</li>
             <li><span>Shift / Espaço</span> Correr / Saltar (ou Jetpack)</li>
+            <li><span>Nadar (Tejo/Mar)</span> [Shift] Crawl • [C] Mergulhar • [Espaço] Subir</li>
             <li><span>Rato + Clique</span> Câmara Livre / Disparar</li>
             <li><span>1-6 / Scroll</span> Trocar Arma</li>
             <li><span>G</span> Recrutar Aliados (até 3!)</li>
@@ -70,6 +71,9 @@
       </div>
     </div>
   </div>
+
+  <!-- Efeito visual subaquático -->
+  <div id="underwater-overlay" class="hidden"></div>
 
   <!-- HUD Principal -->
   <div id="hud" class="hidden">
@@ -107,6 +111,9 @@
       <div class="hud-stats-group">
         <div class="hud-top-row">
           <div id="clock">17:48</div>
+        </div>
+        <div class="bar-wrap oxygen-wrap hidden" id="oxygen-container">
+          <div id="oxygen-bar" style="width: 100%;"></div>
         </div>
         <div class="bar-wrap armor-wrap" id="armor-container">
           <div id="armor-bar" style="width: 50%;"></div>
@@ -252,6 +259,7 @@
           <p><strong>WASD / Setas:</strong> Andar / Conduzir</p>
           <p><strong>F / Enter:</strong> Entrar / Roubar / Sair do Carro</p>
           <p><strong>Espaço:</strong> Saltar / Drift / Subir Jetpack</p>
+          <p><strong>Nadar (Tejo / Caparica):</strong> [Shift] Crawl • [C] Mergulhar • [Espaço] Subir</p>
           <p><strong>Fugir da PSP:</strong> Sai da linha de visão atrás de prédios ou atravessa a Ponte 25 de Abril e aguarda a barra <em>"A DESPISTAR A PSP"</em> encher!</p>
           <p><strong>R (no carro):</strong> Trocar Estação de Rádio</p>
           <p><strong>L (no carro):</strong> Carregar Pasta de Músicas</p>
@@ -275,6 +283,7 @@
             <button class="cheat-btn" data-cheat="LXGIWYL"><span>LXGIWYL</span> Pack de Armas 1</button>
             <button class="cheat-btn" data-cheat="KJKSZPJ"><span>KJKSZPJ</span> Todas as Armas + Munição Máx.</button>
             <button class="cheat-btn" data-cheat="BAGUVIX"><span>BAGUVIX</span> Vida Infinita (On/Off)</button>
+            <button class="cheat-btn" data-cheat="CVWKXAM"><span>CVWKXAM</span> Oxigénio Infinito (On/Off)</button>
             <button class="cheat-btn" data-cheat="AEZAKMI"><span>AEZAKMI</span> Limpar Polícia PSP (0 Estrelas)</button>
             <button class="cheat-btn" data-cheat="OSRBLHH"><span>OSRBLHH</span> +2 Estrelas de Procurado</button>
             <button class="cheat-btn" data-cheat="ROCKETMAN"><span>ROCKETMAN</span> Equipar / Remover Jetpack</button>

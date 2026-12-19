@@ -13,6 +13,7 @@ export class CheatManager {
       KJKSZPJ: () => this.cheatWeaponsMax(),
       PROFESSIONALSKIT: () => this.cheatWeaponsMax(),
       BAGUVIX: () => this.cheatGodMode(),
+      CVWKXAM: () => this.cheatInfiniteOxygen(),
       AEZAKMI: () => this.cheatClearWanted(),
       OSRBLHH: () => this.cheatMoreWanted(),
       ROCKETMAN: () => this.cheatJetpack(),
@@ -84,6 +85,17 @@ export class CheatManager {
     );
   }
 
+  cheatInfiniteOxygen() {
+    const p = this.entities.player;
+    p.infiniteOxygen = !p.infiniteOxygen;
+    p.oxygen = p.maxOxygen;
+    this.notify(
+      p.infiniteOxygen
+        ? 'CHEAT ACTIVATED\nCVWKXAM: Oxigénio Infinito ATIVADO!'
+        : 'CHEAT DEACTIVATED\nCVWKXAM: Oxigénio Infinito DESATIVADO!'
+    );
+  }
+
   cheatClearWanted() {
     this.entities.clearWanted();
     this.notify('CHEAT ACTIVATED\nAEZAKMI: Estrelas de Procurado removidas!');
@@ -99,6 +111,13 @@ export class CheatManager {
     if (p.vehicle) {
       this.entities.exitVehicle();
     }
+    if (p.isSwimming) {
+      p.isSwimming = false;
+      p.isUnderwater = false;
+      p.canClimbLedge = null;
+      p.mesh.rotation.set(0, p.yaw, 0);
+      p.y = Math.max(p.y, (this.world.getWaterLevel(p.x, p.z) ?? p.y) + 0.6);
+    }
     p.hasJetpack = !p.hasJetpack;
     p.jetpackActive = p.hasJetpack;
     this.entities.updatePlayerJetpackMesh();
@@ -111,6 +130,10 @@ export class CheatManager {
 
   cheatSpawnInfernus() {
     const p = this.entities.player;
+    if (p.isSwimming) {
+      this.notify('Não podes pedir veículos dentro de água!');
+      return;
+    }
     const fx = p.x - Math.sin(p.yaw) * 7;
     const fz = p.z - Math.cos(p.yaw) * 7;
     this.entities.spawnVehicle('infernus', fx, fz, p.yaw + Math.PI * 0.5);
@@ -119,6 +142,10 @@ export class CheatManager {
 
   cheatSpawnLowrider() {
     const p = this.entities.player;
+    if (p.isSwimming) {
+      this.notify('Não podes pedir veículos dentro de água!');
+      return;
+    }
     const fx = p.x - Math.sin(p.yaw) * 7;
     const fz = p.z - Math.cos(p.yaw) * 7;
     this.entities.spawnVehicle('lowrider', fx, fz, p.yaw + Math.PI * 0.5);
