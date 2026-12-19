@@ -360,6 +360,37 @@ export class SoundManager {
     this.playTone(170, 0.12, 'triangle', 0.18, 360);
   }
 
+  playWaterSplash(intensity = 1) {
+    this.playNoiseBurst(0.38 + Math.min(0.25, intensity * 0.15), 720, Math.min(0.45, 0.18 + intensity * 0.18));
+    this.playTone(115, 0.24, 'sine', Math.min(0.28, 0.12 + intensity * 0.1), 38);
+  }
+
+  playSwimStroke(isSprint = false) {
+    if (!this.ctx || !this.noiseBuffer) return;
+    const now = this.ctx.currentTime;
+    const dur = isSprint ? 0.16 : 0.24;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.value = isSprint ? 680 : 480;
+    filter.Q.value = 1.1;
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(isSprint ? 0.11 : 0.075, now + 0.03);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.sfxGain);
+    src.start(now);
+    src.stop(now + dur + 0.02);
+  }
+
+  playDiveSound(submerging = true) {
+    this.playNoiseBurst(0.25, submerging ? 340 : 980, 0.14);
+    this.playTone(submerging ? 160 : 240, 0.18, 'sine', 0.09, submerging ? 70 : 340);
+  }
+
   updateEngineSound(speed, isDriving, vehicleType) {
     if (!this.ctx || !this.engineGain || !this.engineOsc) return;
     if (!isDriving || vehicleType === 'bmx') {

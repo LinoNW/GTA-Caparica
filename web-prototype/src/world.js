@@ -238,6 +238,9 @@ export class World {
     this.animatedMeshes = [];
     this.trams = [];
     this.ferries = [];
+    this.tejoWaterY = -1.15;
+    this.atlanticWaterY = 8.65;
+    this.waterAccessRamps = [];
     this.clouds = [];
     this.ramps = [];
     this.fuelPumps = [];
@@ -2279,6 +2282,7 @@ export class World {
     const mat = new THREE.ShaderMaterial({
       transparent: true,
       fog: false,
+      side: THREE.DoubleSide,
       uniforms: {
         uTime: { value: 0 },
         uIsOcean: { value: isOcean ? 1.0 : 0.0 },
@@ -2469,42 +2473,85 @@ export class World {
       })
     );
     cityFloor.rotation.x = -Math.PI / 2;
-    cityFloor.position.set(0, this.roadHeights.terrain, -135);
+    cityFloor.position.set(0, this.roadHeights.terrain, -140);
     cityFloor.receiveShadow = true;
     this.scene.add(cityFloor);
 
-    const seawall = new THREE.Mesh(new THREE.BoxGeometry(860, 2.4, 4.2), this.materials.stone);
-    seawall.position.set(0, -0.7, 222);
-    seawall.receiveShadow = true;
-    this.scene.add(seawall);
+    // 3 rampas de acesso ao Rio Tejo em Lisboa (evitando pontões de madeira em x=-112/118 e veleiros)
+    this.waterAccessRamps = [
+      { name: 'Docas de Alcântara', minX: -198, maxX: -176, zStart: 220, yStart: 0.0, zEnd: 234, yEnd: -3.2 },
+      { name: 'Cais das Colunas', minX: -15, maxX: 15, zStart: 220, yStart: 0.0, zEnd: 234, yEnd: -3.2 },
+      { name: 'Cais de Santa Apolónia', minX: 126, maxX: 148, zStart: 220, yStart: 0.0, zEnd: 234, yEnd: -3.2 }
+    ];
 
-    // Leito escuro sob o Tejo e Atlântico para dar profundidade natural nas margens
+    // Paredão de Lisboa dividido em 4 segmentos para abrir acesso às rampas
+    const seawallSegments = [
+      [-430, -198],
+      [-176, -15],
+      [15, 126],
+      [148, 430]
+    ];
+    for (const [x1, x2] of seawallSegments) {
+      const segW = x2 - x1;
+      const seawall = new THREE.Mesh(new THREE.BoxGeometry(segW, 2.4, 4.2), this.materials.stone);
+      seawall.position.set((x1 + x2) * 0.5, -0.7, 222);
+      seawall.receiveShadow = true;
+      this.scene.add(seawall);
+    }
+
+    // Malhas inclinadas em pedra calcária para as 3 rampas de Lisboa
+    for (const ramp of this.waterAccessRamps) {
+      const w = ramp.maxX - ramp.minX;
+      const run = ramp.zEnd - ramp.zStart;
+      const drop = ramp.yStart - ramp.yEnd;
+      const len = Math.hypot(run, drop);
+      const angle = Math.atan2(drop, run);
+      const cx = (ramp.minX + ramp.maxX) * 0.5;
+      const cz = (ramp.zStart + ramp.zEnd) * 0.5;
+      const cy = (ramp.yStart + ramp.yEnd) * 0.5;
+
+      const deck = new THREE.Mesh(new THREE.BoxGeometry(w, 0.6, len), this.materials.limestone);
+      deck.position.set(cx, cy - 0.3 * Math.cos(angle), cz);
+      deck.rotation.x = angle;
+      deck.receiveShadow = true;
+      this.scene.add(deck);
+
+      for (const sx of [ramp.minX + 0.35, ramp.maxX - 0.35]) {
+        const curb = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.45, len), this.materials.stone);
+        curb.position.set(sx, cy + 0.2, cz);
+        curb.rotation.x = angle;
+        this.scene.add(curb);
+      }
+    }
+
+    // Leito escuro sob o Tejo alinhado ao fundo físico (-6.5m) para mergulho
     const riverbed = new THREE.Mesh(
       new THREE.PlaneGeometry(1850, 440),
       new THREE.MeshStandardMaterial({ color: 0x0b1c26, roughness: 1.0 })
     );
     riverbed.rotation.x = -Math.PI / 2;
-    riverbed.position.set(-80, -3.4, 415);
+    riverbed.position.set(-80, -6.55, 415);
     this.scene.add(riverbed);
 
     const tejoMat = this.createWaterMaterial(false);
     const tejo = new THREE.Mesh(new THREE.PlaneGeometry(1800, 405, 96, 36), tejoMat);
     tejo.rotation.x = -Math.PI / 2;
-    tejo.position.set(-80, -1.15, 415);
+    tejo.position.set(-80, this.tejoWaterY, 415);
     this.scene.add(tejo);
+    this.tejoMesh = tejo;
 
     const seabed = new THREE.Mesh(
-      new THREE.PlaneGeometry(680, 660),
+      new THREE.PlaneGeometry(680, 325),
       new THREE.MeshStandardMaterial({ color: 0x0a2233, roughness: 1.0 })
     );
     seabed.rotation.x = -Math.PI / 2;
-    seabed.position.set(-820, 6.2, 738);
+    seabed.position.set(-820, 5.4, 738);
     this.scene.add(seabed);
 
     const atlanticMat = this.createWaterMaterial(true);
-    const atlantic = new THREE.Mesh(new THREE.PlaneGeometry(660, 620, 64, 56), atlanticMat);
+    const atlantic = new THREE.Mesh(new THREE.PlaneGeometry(660, 325, 64, 44), atlanticMat);
     atlantic.rotation.x = -Math.PI / 2;
-    atlantic.position.set(-820, 8.65, 738);
+    atlantic.position.set(-820, this.atlanticWaterY, 738);
     this.scene.add(atlantic);
 
     // Silhuetas de serras e colinas no horizonte (Monsanto/Sintra a NW, Oriental a NE, Arrábida a SE)
@@ -4654,6 +4701,7 @@ export class World {
       const caisson = new THREE.Mesh(new THREE.BoxGeometry(28, 10.5, 11.5), this.materials.limestone);
       caisson.position.set(bx, 2.8, tz);
       this.scene.add(caisson);
+      this.addBoxCollider(bx - 14, bx + 14, tz - 5.8, tz + 5.8, 8.5, 'Caixão Pilar Ponte', -8);
       for (const sx of [-10.8, 10.8]) {
         const leg = new THREE.Mesh(new THREE.BoxGeometry(3.8, 115, 4.8), red);
         leg.position.set(bx + sx, 57.5, tz);
@@ -4662,6 +4710,7 @@ export class World {
         const topLight = new THREE.Mesh(new THREE.SphereGeometry(0.7, 8, 8), beaconMat);
         topLight.position.set(bx + sx, 115.6, tz);
         this.scene.add(topLight);
+        this.addBoxCollider(bx + sx - 2.1, bx + sx + 2.1, tz - 2.6, tz + 2.6, 115, 'Pilar Ponte', -8);
       }
       for (const cy of [25, 46, 74, 104]) {
         const cross = new THREE.Mesh(new THREE.BoxGeometry(24, 3.2, 4.2), red);
@@ -4733,39 +4782,52 @@ export class World {
     msBase.receiveShadow = true;
     this.scene.add(msBase);
 
-    // Arribas naturais de Almada viradas ao Rio Tejo (esconde a parede vertical do planalto!)
+    // Arribas naturais de Almada viradas ao Rio Tejo (com abertura em x ∈ [-186, -166] para a rampa de Cacilhas)
     this.createCliffStrip(-462, 575.5, -240, 575.5, msY, -1.8, 0, -21.5, 14);
-    this.createCliffStrip(-208, 575.5, -120, 575.5, msY, -1.8, 0, -20.5, 8);
+    this.createCliffStrip(-208, 575.5, -187, 575.5, msY, -1.8, 0, -20.5, 3);
+    this.createCliffStrip(-165, 575.5, -120, 575.5, msY, -1.8, 0, -20.5, 6);
     this.createCliffStrip(-94, 575.5, -50, 575.5, msY, -1.8, 0, -20.0, 5);
     // Encosta oriental de Almada
     this.createCliffStrip(-50, 575.5, -50, 900.5, msY, -1.8, 19.0, 0, 14);
 
     // Pedregulhos e vegetação costeira ao longo do topo das Arribas de Almada
     for (let cx = -445; cx <= -65; cx += 24) {
-      if (Math.abs(cx + 224) < 22 || (cx > -122 && cx < -92)) continue;
+      if (Math.abs(cx + 224) < 22 || (cx > -190 && cx < -162) || (cx > -122 && cx < -92)) continue;
       this.instancer.add('cliffRockProp', cx, msY - 1.2, 569 + Math.sin(cx * 0.2) * 2.5, 2.8 + (Math.abs(cx) % 3), 2.1, 2.4, cx * 0.3);
     }
 
-    // Praia da Costa da Caparica (areal inclinado jogável de x = -462 até ao Atlântico em x = -518!)
-    const beachGeo = new THREE.PlaneGeometry(56, 325, 16, 44);
+    // Praia da Costa da Caparica (areal com dunas de x=-462..-506 + declive submerso contínuo até x=-546)
+    const beachGeo = new THREE.PlaneGeometry(84, 325, 24, 44);
     beachGeo.rotateX(-Math.PI / 2);
     const bPos = beachGeo.attributes.position;
     for (let i = 0; i < bPos.count; i++) {
-      const lx = bPos.getX(i); // -28 .. +28 -> world x = -490 + lx (-518 .. -462)
+      const worldX = -504 + bPos.getX(i); // -546 .. -462
       const lz = bPos.getZ(i);
-      const tWest = (28 - lx) / 56; // 0 em x=-462 (topo), 1 em x=-518 (submerso)
-      let y = msY + 0.012 - tWest * 1.75;
-      // Dunas costeiras suaves junto ao passadiço (x ≈ -464..-472)
-      if (tWest > 0.04 && tWest < 0.22) {
-        y += Math.sin(((tWest - 0.04) / 0.18) * Math.PI) * (0.28 + 0.16 * Math.sin(lz * 0.09));
+      let y;
+      if (worldX >= -506) {
+        const tWest = (-462 - worldX) / 56;
+        y = msY + 0.012 - tWest * 1.75;
+        if (tWest > 0.04 && tWest < 0.22) {
+          y += Math.sin(((tWest - 0.04) / 0.18) * Math.PI) * (0.28 + 0.16 * Math.sin(lz * 0.09));
+        }
+      } else {
+        const tDeep = (-506 - worldX) / 40;
+        y = 8.625 - tDeep * (8.625 - 5.4);
       }
       bPos.setY(i, y);
     }
     beachGeo.computeVertexNormals();
     const caparicaBeach = new THREE.Mesh(beachGeo, this.materials.beachSand);
-    caparicaBeach.position.set(-490, 0, 738);
+    caparicaBeach.position.set(-504, 0, 738);
     caparicaBeach.receiveShadow = true;
     this.scene.add(caparicaBeach);
+
+    // Molhe Norte de São João da Caparica — veda transição Atlântico (y=8.65) vs Tejo (y=-1.15)
+    const pontaoNorte = new THREE.Mesh(new THREE.BoxGeometry(190, 13.0, 6.0), this.materials.stone);
+    pontaoNorte.position.set(-555, 4.0, 578);
+    pontaoNorte.receiveShadow = true;
+    this.scene.add(pontaoNorte);
+    this.addBoxCollider(-650, -462, 575, 581, 11.2, 'Molhe Norte Caparica', -3);
 
     // Passadiço de madeira da Costa da Caparica (x = -467, z = 615..858)
     const passadicoY = msY - ((467 - 462) / 56) * 1.75 + 0.14;
@@ -4797,7 +4859,7 @@ export class World {
         const offZ = ((Math.abs(Math.round(gx)) % 3) - 1) * 2.2;
         this.instancer.add('cliffRockProp', gx, 9.2 + Math.sin(gx * 0.4) * 0.25, gz + offZ, 1.9, 1.35, 2.0, gx * 0.5);
       }
-      this.addBoxCollider(-506, -490, gz - 3.3, gz + 3.3, msY + 1.5, 'Pontão da Caparica', msY - 1.5);
+      this.addBoxCollider(-538, -490, gz - 3.3, gz + 3.3, msY + 1.5, 'Pontão da Caparica', 5);
     }
 
     // Guarda-sóis, espreguiçadeiras e 2 Apoios de Praia na Costa da Caparica
@@ -4844,6 +4906,51 @@ export class World {
       barSign.rotation.y = -Math.PI / 2;
       this.scene.add(barDeck, barHut, barRoof, barGlow, barSign);
       this.addBoxCollider(bxBar - 1.6, bxBar + 3.1, bzBar - 3.2, bzBar + 3.2, bh + 4.2, title, bh);
+    }
+
+    // Cais e Rampa Ribeirinha de Almada / Cacilhas — acesso ao Rio Tejo na margem sul
+    const cRamp = {
+      name: 'Cais de Cacilhas',
+      minX: -186,
+      maxX: -166,
+      zStart: 531.5,
+      yStart: -3.2,
+      zEnd: 575.5,
+      yEnd: msY,
+      isSouthBank: true
+    };
+    this.waterAccessRamps.push(cRamp);
+    const cRun = cRamp.zEnd - cRamp.zStart;
+    const cRise = cRamp.yEnd - cRamp.yStart;
+    const cLen = Math.hypot(cRun, cRise);
+    const cAngle = Math.atan2(cRise, cRun);
+    const cDeck = new THREE.Mesh(new THREE.BoxGeometry(20, 1.0, cLen), this.materials.limestone);
+    cDeck.position.set(-176, (cRamp.yStart + cRamp.yEnd) * 0.5 - 0.5 * Math.cos(cAngle), (cRamp.zStart + cRamp.zEnd) * 0.5);
+    cDeck.rotation.x = -cAngle;
+    cDeck.receiveShadow = true;
+    this.scene.add(cDeck);
+
+    for (const cx of [-186, -166]) {
+      const cRail = new THREE.Mesh(new THREE.BoxGeometry(0.55, 1.2, cLen), this.materials.stone);
+      cRail.position.set(cx, (cRamp.yStart + cRamp.yEnd) * 0.5 + 0.5, (cRamp.zStart + cRamp.zEnd) * 0.5);
+      cRail.rotation.x = -cAngle;
+      this.scene.add(cRail);
+    }
+
+    const cSign = new THREE.Mesh(
+      new THREE.PlaneGeometry(16, 3.0),
+      new THREE.MeshBasicMaterial({
+        map: this.textures.signTex('#144a75', '#ffffff', 'CAIS DE CACILHAS • ALMADA', 'ACESSO A PÉ • RIO TEJO'),
+        side: THREE.DoubleSide
+      })
+    );
+    cSign.position.set(-176, msY + 4.4, 574.5);
+    cSign.rotation.y = Math.PI;
+    this.scene.add(cSign);
+    for (const px of [-183.5, -168.5]) {
+      const cPost = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.32, 5.2, 8), this.materials.iron);
+      cPost.position.set(px, msY + 2.6, 574.5);
+      this.scene.add(cPost);
     }
 
     const tollRoof = new THREE.Mesh(
@@ -5265,6 +5372,7 @@ export class World {
       bg.position.set(bx, -1.05, bz);
       bg.rotation.y = byaw;
       this.scene.add(bg);
+      this.addOBBCollider(bx, bz, 3.2, 9.2, byaw, 3.5, 'Veleiro', -2);
       this.animatedMeshes.push({ type: 'boat', mesh: bg, baseY: -1.05, phase: bi * 1.15 });
     });
   }
@@ -6014,12 +6122,16 @@ export class World {
     }
 
     const t = performance.now() * 0.001;
+    this.tejoWaterY = -1.15 + Math.sin(t * 1.45) * 0.08;
+    this.atlanticWaterY = 8.65 + Math.sin(t * 1.45) * 0.12;
     for (const wm of this.waterMaterials) {
       wm.uniforms.uTime.value = t;
     }
     for (const item of this.animatedMeshes) {
       if (item.type === 'ocean') {
-        item.mesh.position.y = -1.2 + Math.sin(t * 1.5) * 0.14;
+        item.mesh.position.y = this.tejoWaterY;
+      } else if (item.type === 'atlantic') {
+        item.mesh.position.y = this.atlanticWaterY;
       } else if (item.type === 'boat') {
         item.mesh.position.y = item.baseY + Math.sin(t * 1.45 + item.phase) * 0.12;
         item.mesh.rotation.z = Math.sin(t * 1.2 + item.phase) * 0.045;
@@ -6049,6 +6161,31 @@ export class World {
     const h = Math.floor(this.gameHour) % 24;
     const m = Math.floor((this.gameHour - Math.floor(this.gameHour)) * 60);
     return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+  }
+
+  isOnLisbonWaterRamp(x) {
+    for (const r of this.waterAccessRamps) {
+      if (!r.isSouthBank && x >= r.minX + 0.5 && x <= r.maxX - 0.5) return true;
+    }
+    return false;
+  }
+
+  getWaterLevel(x, z) {
+    if (z >= 578 && z <= 860 && x <= -462) {
+      return this.atlanticWaterY;
+    }
+    if (z >= 220 && z < 576 && x >= -430 && x <= 430) {
+      return this.tejoWaterY;
+    }
+    return null;
+  }
+
+  findNearestClimbLedge(x, z, waterY) {
+    if (waterY === null || x < -366 || x > 366) return null;
+    if (z >= 224.0 && z <= 226.0 && !this.isOnLisbonWaterRamp(x)) {
+      return { x, y: 0.55, z: 221.6 };
+    }
+    return null;
   }
 
   getGroundHeight(x, z, currentY = 0) {
@@ -6098,22 +6235,56 @@ export class World {
         bridgeY = 28 - ((z - 525) / 65) * 18;
         bridgePitch = -Math.atan2(18, 65);
       }
-      if (z >= 220 || z <= 138 || currentY >= bridgeY - 4.2) {
+      if (z <= 138 || (z >= 578 && currentY >= 5.5) || currentY >= bridgeY - 5.5) {
         return { y: bridgeY, onRamp: false, onBridge: true, bridgePitch };
       }
     }
 
-    const baseGround = z >= 580 ? 10 : 0;
-
-    // 2C. Praia inclinada e Passadiço da Costa da Caparica (x < -462)
-    if (z >= 576 && z <= 902 && x < -462) {
-      const beachT = Math.max(0, Math.min(1, (-462 - x) / 56));
-      let beachY = 10.0 - beachT * 1.75;
-      if (x >= -468.6 && x <= -465.4 && z >= 615 && z <= 858) {
-        beachY += 0.14;
+    // 2C. Rampas de Acesso à Água (3 em Lisboa + Cais de Cacilhas em Almada)
+    for (const r of this.waterAccessRamps) {
+      if (x >= r.minX && x <= r.maxX && z >= r.zStart && z <= r.zEnd) {
+        const t = Math.max(0, Math.min(1, (z - r.zStart) / (r.zEnd - r.zStart)));
+        const rampY = r.yStart + t * (r.yEnd - r.yStart);
+        if (!r.isSouthBank || currentY >= rampY - 2.2) {
+          return { y: rampY, onRamp: false };
+        }
       }
-      return { y: beachY, onRamp: false };
     }
+
+    // 2D. Paredão de Lisboa e Leito do Rio Tejo
+    if (z >= 219.9 && z <= 224.1 && !this.isOnLisbonWaterRamp(x)) {
+      return { y: 0.5, onRamp: false };
+    }
+    if (z > 224.1 && z < 575.5) {
+      let bedY = -6.5;
+      if (z < 236) {
+        const t = (z - 224.1) / (236 - 224.1);
+        bedY = -2.6 + t * (-6.5 - -2.6);
+      } else if (z > 564) {
+        const t = (z - 564) / (575.5 - 564);
+        bedY = -6.5 + t * (-3.2 - -6.5);
+      }
+      return { y: bedY, onRamp: false };
+    }
+
+    // 2E. Praia inclinada e Passadiço da Costa da Caparica + Fundo do Oceano Atlântico
+    if (z >= 575.5 && z <= 902 && x < -462) {
+      if (x >= -506) {
+        const beachT = Math.max(0, Math.min(1, (-462 - x) / 56));
+        let beachY = 10.0 - beachT * 1.75;
+        if (x >= -468.6 && x <= -465.4 && z >= 615 && z <= 858) {
+          beachY += 0.14;
+        }
+        return { y: beachY, onRamp: false };
+      }
+      if (x >= -546) {
+        const tDeep = (-506 - x) / 40;
+        return { y: 8.625 - tDeep * (8.625 - 5.4), onRamp: false };
+      }
+      return { y: 5.4, onRamp: false };
+    }
+
+    const baseGround = z >= 575.5 ? 10 : 0;
 
     // 3. Aterragem em Helipontos / Telhados de Arranha-céus
     if (currentY > baseGround + 6) {
@@ -6139,6 +6310,9 @@ export class World {
   }
 
   getZoneName(x, z) {
+    if (z >= 576 && x < -505) return 'Oceano Atlântico — Costa da Caparica';
+    if (z >= 530 && z <= 582 && x >= -192 && x <= -160) return 'Cais de Cacilhas — Almada';
+    if (z > 224 && z < 576 && (x < -240 || x > -208)) return 'Rio Tejo — Estuário Lisboa & Almada';
     if (z >= 222 && z <= 585 && x >= -240 && x <= -208) return 'Ponte 25 de Abril — Rio Tejo';
     if (z > 580) {
       if (Math.hypot(x - this.divinaGulaPos.x, z - this.divinaGulaPos.z) < 35) return 'Divina Gula — Monte da Caparica';
@@ -6225,7 +6399,7 @@ export class World {
     return false;
   }
 
-  resolveCircleCollision(x, z, radius, y = 0) {
+  resolveCircleCollision(x, z, radius, y = 0, options = {}) {
     let rx = x;
     let rz = z;
     let collided = false;
@@ -6234,36 +6408,120 @@ export class World {
 
     const onBridgeCorridor = x >= -234.5 && x <= -213.5;
 
-    if (rz <= 217) {
-      rx = Math.max(-368, Math.min(368, rx));
-      rz = Math.max(-408, rz);
-    } else if (rz < 588) {
-      const highEnoughForBridge = rz > 480 ? y >= 8.5 : y >= 14;
-      if (onBridgeCorridor && highEnoughForBridge) {
-        const minBx = -233.3 + radius;
-        const maxBx = -214.7 - radius;
-        if (rx < minBx) {
-          rx = minBx;
-          nx = 1;
-        } else if (rx > maxBx) {
-          rx = maxBx;
-          nx = -1;
+    if (options.keepOnLand) {
+      if (rz <= 217) {
+        rx = Math.max(-368, Math.min(368, rx));
+        rz = Math.max(-408, rz);
+      } else if (rz < 588) {
+        const highEnoughForBridge = rz > 480 ? y >= 8.5 : y >= 14;
+        if (onBridgeCorridor && highEnoughForBridge) {
+          const minBx = -233.3 + radius;
+          const maxBx = -214.7 - radius;
+          if (rx < minBx) {
+            rx = minBx;
+            nx = 1;
+          } else if (rx > maxBx) {
+            rx = maxBx;
+            nx = -1;
+          }
+        } else {
+          if (rz < 400) {
+            rz = 217;
+            nz = -1;
+          } else {
+            rz = 588;
+            nz = 1;
+          }
         }
       } else {
-        if (rz < 400) {
-          rz = 217;
-          nz = -1;
-        } else {
-          rz = 588;
+        rx = Math.max(-468, Math.min(-95, rx));
+        rz = Math.min(858, rz);
+      }
+    } else {
+      // Limites exteriores com água aberta (Rio Tejo & Oceano Atlântico)
+      if (rz < 575.5) {
+        rx = Math.max(-368, Math.min(368, rx));
+        rz = Math.max(-408, rz);
+
+        // Guardas laterais da Ponte 25 de Abril (só travam à altura do tabuleiro; saltar acima permite mergulhar!)
+        if (onBridgeCorridor && rz >= 148) {
+          let bridgeY = 28;
+          if (rz < 240) {
+            bridgeY = ((rz - 124) / 116) * 28;
+          } else if (rz > 525) {
+            bridgeY = 28 - ((rz - 525) / 65) * 18;
+          }
+          if (y >= bridgeY - 4.0 && y < bridgeY + 1.35) {
+            const minBx = -233.3 + radius;
+            const maxBx = -214.7 - radius;
+            if (rx < minBx) {
+              rx = minBx;
+              nx = 1;
+            } else if (rx > maxBx && (rz < 184.5 || rz > 199.5)) {
+              rx = maxBx;
+              nx = -1;
+            }
+          }
+        }
+
+        // Face do paredão de Lisboa vista da água (fora das 3 rampas)
+        if (y < -0.15 && !this.isOnLisbonWaterRamp(rx) && rz > 218 && rz < 224.1 + radius) {
+          rz = 224.1 + radius;
+          nz = 1;
+        }
+      } else {
+        // Margem Sul & Oceano Atlântico
+        rx = Math.max(-625, Math.min(-95, rx));
+        rz = Math.min(858, rz);
+        if (rx < -462 && rz < 581 + radius) {
+          rz = 581 + radius;
           nz = 1;
         }
       }
-    } else {
-      rx = Math.max(-503, Math.min(-95, rx));
-      rz = Math.min(858, rz);
+
+      // Falésia/Arriba de Almada vista da água (fora do corredor da rampa de Cacilhas)
+      if (y < 8.8 && rx >= -462) {
+        const inCacilhas = rx >= -185.4 && rx <= -166.6;
+        if (!inCacilhas && rz > 575.5 - radius && rz < 586) {
+          rz = 575.5 - radius;
+          nz = -1;
+        }
+      }
+
+      // Impede atravessar lateralmente por baixo do Cais de Cacilhas
+      if (rz >= 541 && rz <= 575.5) {
+        const t = Math.max(0, Math.min(1, (rz - 531.5) / (575.5 - 531.5)));
+        const rampY = -3.2 + t * 13.2;
+        if (y < rampY - 1.2 && rx > -186 - radius && rx < -166 + radius) {
+          if (Math.abs(rx - -186) < Math.abs(rx - -166)) {
+            rx = -186 - radius;
+            nx = -1;
+          } else {
+            rx = -166 + radius;
+            nx = 1;
+          }
+        }
+      }
+
+      // Guardas laterais da rampa da Ribeira das Naus (mantém compatibilidade com condução)
+      if (rx >= -214.5 && rx <= -162 && rz >= 184 && rz <= 200 && y >= 2.2) {
+        const sideRise = ((192 - 124) / 116) * 28;
+        const rampY = Math.max(0, Math.min(1, (-154 - rx) / 60)) * sideRise;
+        if (y < rampY + 1.35) {
+          const minRz = 185.4 + radius;
+          const maxRz = 198.6 - radius;
+          if (rz < minRz) {
+            rz = minRz;
+            nz = 1;
+          } else if (rz > maxRz) {
+            rz = maxRz;
+            nz = -1;
+          }
+        }
+      }
     }
 
-    if (rz >= 148 && rz <= 220 && onBridgeCorridor && y >= 5.2) {
+    if (options.keepOnLand && rz >= 148 && rz <= 220 && onBridgeCorridor && y >= 5.2) {
       const minBx = -233.3 + radius;
       const maxBx = -214.7 - radius;
       if (rx < minBx) {
@@ -6275,7 +6533,7 @@ export class World {
       }
     }
 
-    if (rx >= -214.5 && rx <= -162 && rz >= 184 && rz <= 200 && y >= 2.2) {
+    if (options.keepOnLand && rx >= -214.5 && rx <= -162 && rz >= 184 && rz <= 200 && y >= 2.2) {
       const minRz = 185.4 + radius;
       const maxRz = 198.6 - radius;
       if (rz < minRz) {
@@ -6284,6 +6542,34 @@ export class World {
       } else if (rz > maxRz) {
         rz = maxRz;
         nz = -1;
+      }
+    }
+
+    // Colisão suave com os cascos dos Cacilheiros (ferries) quando ao nível da água
+    if (!options.keepOnLand && y < 3.5) {
+      for (const f of this.ferries) {
+        const fx = f.mesh.position.x;
+        const fz = f.mesh.position.z;
+        const hw = 11.0;
+        const hd = 4.25;
+        const clx = Math.max(-hw, Math.min(rx - fx, hw));
+        const clz = Math.max(-hd, Math.min(rz - fz, hd));
+        const dlx = rx - fx - clx;
+        const dlz = rz - fz - clz;
+        const dSq = dlx * dlx + dlz * dlz;
+        if (dSq < radius * radius) {
+          collided = true;
+          if (dSq > 0.0001) {
+            const d = Math.sqrt(dSq);
+            nx = dlx / d;
+            nz = dlz / d;
+            rx += nx * (radius - d);
+            rz += nz * (radius - d);
+          } else {
+            nz = rz >= fz ? 1 : -1;
+            rz = fz + nz * (hd + radius);
+          }
+        }
       }
     }
 
