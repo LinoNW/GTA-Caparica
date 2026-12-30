@@ -366,6 +366,12 @@ export class World {
     this.unitCyl = new THREE.CylinderGeometry(0.5, 0.5, 1, 8);
     this.unitCrown = new THREE.DodecahedronGeometry(1, 0);
 
+    this.pbrUniforms = {
+      uAOStrength: { value: 0.46 },
+      uGIBounceColor: { value: new THREE.Color(0xe0a56d) },
+      uGIBounceIntensity: { value: 0.22 }
+    };
+
     this.textures = this.createProceduralTextures();
     this.materials = this.createSharedMaterials();
     this.instancer = this.createInstancer();
@@ -394,33 +400,147 @@ export class World {
     this.applyLightingForHour(this.gameHour);
   }
 
+  enhancePBRMaterial(mat, preset = 'urban') {
+    if (!mat || !mat.isMeshStandardMaterial) return mat;
+    const presetParams =
+      preset === 'ground'
+        ? new THREE.Vector4(0.18, 0.14, 0.12, 0.34)
+        : preset === 'foliage'
+          ? new THREE.Vector4(0.28, 0.08, 0.04, 0.22)
+          : new THREE.Vector4(1.0, 0.12, 0.18, 0.38);
+
+    const sharedUniforms = this.pbrUniforms;
+    mat.customProgramCacheKey = () => `caparica-pbr-${preset}`;
+    mat.onBeforeCompile = (shader) => {
+      shader.uniforms.uAOStrength = sharedUniforms.uAOStrength;
+      shader.uniforms.uGIBounceColor = sharedUniforms.uGIBounceColor;
+      shader.uniforms.uGIBounceIntensity = sharedUniforms.uGIBounceIntensity;
+      shader.uniforms.uPbrParams = { value: presetParams };
+
+      shader.vertexShader = shader.vertexShader
+        .replace(
+          'void main() {',
+          `varying vec3 vPbrWorldPos;
+varying vec3 vPbrWorldNormal;
+void main() {`
+        )
+        .replace(
+          '#include <fog_vertex>',
+          `#include <fog_vertex>
+  vec4 pbrLocalPos = vec4( transformed, 1.0 );
+  vec3 pbrLocalNorm = objectNormal;
+  #ifdef USE_INSTANCING
+    pbrLocalPos = instanceMatrix * pbrLocalPos;
+    pbrLocalNorm = mat3( instanceMatrix ) * pbrLocalNorm;
+  #endif
+  vPbrWorldPos = ( modelMatrix * pbrLocalPos ).xyz;
+  vPbrWorldNormal = normalize( mat3( modelMatrix ) * pbrLocalNorm );`
+        );
+
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          '#include <common>',
+          `#include <common>
+uniform float uAOStrength;
+uniform vec3 uGIBounceColor;
+uniform float uGIBounceIntensity;
+uniform vec4 uPbrParams;
+varying vec3 vPbrWorldPos;
+varying vec3 vPbrWorldNormal;
+
+float pbrHash21( vec2 p ) {
+  p = fract( p * vec2( 123.34, 456.21 ) );
+  p += dot( p, p + 45.32 );
+  return fract( p.x * p.y );
+}
+
+float pbrNoise2D( vec2 p ) {
+  vec2 i = floor( p );
+  vec2 f = fract( p );
+  vec2 u = f * f * ( 3.0 - 2.0 * f );
+  float a = pbrHash21( i );
+  float b = pbrHash21( i + vec2( 1.0, 0.0 ) );
+  float c = pbrHash21( i + vec2( 0.0, 1.0 ) );
+  float d = pbrHash21( i + vec2( 1.0, 1.0 ) );
+  return mix( mix( a, b, u.x ), mix( c, d, u.x ), u.y );
+}`
+        )
+        .replace(
+          '#include <map_fragment>',
+          `#include <map_fragment>
+  float pbrBaseGroundY = ( vPbrWorldPos.z > 575.5 ) ? 10.0 : 0.0;
+  float pbrHeightAboveGround = max( 0.0, vPbrWorldPos.y - pbrBaseGroundY - 0.12 );
+  vec2 pbrNoiseCoord = vPbrWorldPos.xz + vec2( vPbrWorldPos.y * 0.37, -vPbrWorldPos.y * 0.29 );
+  float pbrMacroN = pbrNoise2D( pbrNoiseCoord * 0.11 );
+  float pbrMicroN = pbrNoise2D( pbrNoiseCoord * 0.62 );
+  float pbrWearN = pbrMacroN * 0.65 + pbrMicroN * 0.35;
+  float pbrVerticality = 1.0 - abs( clamp( vPbrWorldNormal.y, -1.0, 1.0 ) );
+  float pbrGroundDust = ( 1.0 - smoothstep( 0.0, 1.6, pbrHeightAboveGround ) ) * pbrVerticality;
+  float pbrTopDust = smoothstep( 0.65, 0.98, vPbrWorldNormal.y ) * smoothstep( 0.42, 0.85, pbrWearN ) * 0.32;
+  float pbrDustMask = clamp( ( pbrGroundDust + pbrTopDust ) * uPbrParams.z, 0.0, 0.26 );
+  diffuseColor.rgb *= mix( 0.955, 1.045, pbrWearN );
+  diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.56, 0.51, 0.44 ), pbrDustMask );`
+        )
+        .replace(
+          '#include <roughnessmap_fragment>',
+          `#include <roughnessmap_fragment>
+  roughnessFactor = clamp( roughnessFactor + ( pbrWearN - 0.5 ) * uPbrParams.y + pbrDustMask * 0.10, 0.05, 0.99 );`
+        )
+        .replace(
+          '#include <aomap_fragment>',
+          `#include <aomap_fragment>
+  float pbrCreviceAO = mix( 1.0 - uAOStrength * uPbrParams.x * pbrVerticality * 0.68, 1.0, smoothstep( 0.0, 2.6, pbrHeightAboveGround ) );
+  float pbrUnderAO = mix( 1.0, 1.0 - uAOStrength * 0.45, smoothstep( -0.1, -0.85, vPbrWorldNormal.y ) );
+  float pbrNormalDev = 1.0 - clamp( dot( normal, geometryNormal ), 0.0, 1.0 );
+  float pbrCavityAO = 1.0 - clamp( pbrNormalDev * 1.45 * uPbrParams.w, 0.0, 0.28 );
+  float pbrCombinedAO = clamp( pbrCreviceAO * pbrUnderAO * pbrCavityAO, 0.38, 1.0 );
+  reflectedLight.indirectDiffuse *= pbrCombinedAO;
+  #if defined( USE_ENVMAP ) && defined( STANDARD )
+    float pbrDotNV = saturate( dot( geometry.normal, geometry.viewDir ) );
+    reflectedLight.indirectSpecular *= computeSpecularOcclusion( pbrDotNV, pbrCombinedAO, material.roughness );
+  #else
+    reflectedLight.indirectSpecular *= pbrCombinedAO;
+  #endif
+  float pbrBounceMask = ( 1.0 - smoothstep( 0.0, 9.5, pbrHeightAboveGround ) ) * clamp( pbrVerticality * 0.85 + max( 0.0, -vPbrWorldNormal.y ) * 0.9, 0.0, 1.0 );
+  reflectedLight.indirectDiffuse += diffuseColor.rgb * uGIBounceColor * ( uGIBounceIntensity * pbrBounceMask * pbrCombinedAO );`
+        );
+    };
+    return mat;
+  }
+
   createInstancer() {
     const inst = new InstancedBatcher();
     inst.registerBucket(
       'parapet',
       this.unitBox,
-      new THREE.MeshStandardMaterial({
-        color: 0xffffff,
-        normalMap: this.textures.concreteDetailNormal,
-        normalScale: new THREE.Vector2(0.32, 0.32),
-        roughnessMap: this.textures.concreteDetailRough,
-        roughness: 0.9,
-        metalness: 0.08
-      }),
+      this.enhancePBRMaterial(
+        new THREE.MeshStandardMaterial({
+          color: 0xffffff,
+          normalMap: this.textures.concreteDetailNormal,
+          normalScale: new THREE.Vector2(0.32, 0.32),
+          roughnessMap: this.textures.concreteDetailRough,
+          roughness: 0.9,
+          metalness: 0.08
+        }),
+        'urban'
+      ),
       false,
       true
     );
     inst.registerBucket(
       'acBody',
       this.unitBox,
-      new THREE.MeshStandardMaterial({
-        color: 0xffffff,
-        normalMap: this.textures.concreteDetailNormal,
-        normalScale: new THREE.Vector2(0.18, 0.18),
-        roughnessMap: this.textures.concreteDetailRough,
-        roughness: 0.62,
-        metalness: 0.45
-      }),
+      this.enhancePBRMaterial(
+        new THREE.MeshStandardMaterial({
+          color: 0xffffff,
+          normalMap: this.textures.concreteDetailNormal,
+          normalScale: new THREE.Vector2(0.18, 0.18),
+          roughnessMap: this.textures.concreteDetailRough,
+          roughness: 0.62,
+          metalness: 0.45
+        }),
+        'urban'
+      ),
       true,
       true
     );
@@ -441,63 +561,78 @@ export class World {
     inst.registerBucket(
       'alleyProp',
       this.unitBox,
-      new THREE.MeshStandardMaterial({
-        color: 0xffffff,
-        normalMap: this.textures.concreteDetailNormal,
-        normalScale: new THREE.Vector2(0.28, 0.28),
-        roughnessMap: this.textures.concreteDetailRough,
-        roughness: 0.84,
-        metalness: 0.22
-      }),
+      this.enhancePBRMaterial(
+        new THREE.MeshStandardMaterial({
+          color: 0xffffff,
+          normalMap: this.textures.concreteDetailNormal,
+          normalScale: new THREE.Vector2(0.28, 0.28),
+          roughnessMap: this.textures.concreteDetailRough,
+          roughness: 0.84,
+          metalness: 0.22
+        }),
+        'urban'
+      ),
       true,
       true
     );
     inst.registerBucket(
       'treeTrunk',
       new THREE.CylinderGeometry(0.24, 0.36, 1, 6),
-      new THREE.MeshStandardMaterial({
-        color: 0x593e28,
-        normalMap: this.textures.woodNormal,
-        normalScale: new THREE.Vector2(0.45, 0.45),
-        roughness: 0.95
-      }),
+      this.enhancePBRMaterial(
+        new THREE.MeshStandardMaterial({
+          color: 0x593e28,
+          normalMap: this.textures.woodNormal,
+          normalScale: new THREE.Vector2(0.45, 0.45),
+          roughness: 0.95
+        }),
+        'foliage'
+      ),
       true,
       false
     );
     inst.registerBucket(
       'treeCanopy',
       new THREE.IcosahedronGeometry(1, 1),
-      new THREE.MeshStandardMaterial({
-        color: 0xffffff,
-        normalMap: this.textures.grassNormal,
-        normalScale: new THREE.Vector2(0.48, 0.48),
-        roughnessMap: this.textures.grassRough,
-        roughness: 0.9
-      }),
+      this.enhancePBRMaterial(
+        new THREE.MeshStandardMaterial({
+          color: 0xffffff,
+          normalMap: this.textures.grassNormal,
+          normalScale: new THREE.Vector2(0.48, 0.48),
+          roughnessMap: this.textures.grassRough,
+          roughness: 0.9
+        }),
+        'foliage'
+      ),
       true,
       true
     );
     inst.registerBucket(
       'palmTrunk',
       new THREE.CylinderGeometry(0.16, 0.28, 1, 7),
-      new THREE.MeshStandardMaterial({
-        color: 0x735438,
-        normalMap: this.textures.woodNormal,
-        normalScale: new THREE.Vector2(0.45, 0.45),
-        roughness: 0.92
-      }),
+      this.enhancePBRMaterial(
+        new THREE.MeshStandardMaterial({
+          color: 0x735438,
+          normalMap: this.textures.woodNormal,
+          normalScale: new THREE.Vector2(0.45, 0.45),
+          roughness: 0.92
+        }),
+        'foliage'
+      ),
       true,
       false
     );
     inst.registerBucket(
       'palmFrond',
       new THREE.BoxGeometry(0.42, 0.06, 2.5),
-      new THREE.MeshStandardMaterial({
-        color: 0x3a782c,
-        normalMap: this.textures.grassNormal,
-        normalScale: new THREE.Vector2(0.32, 0.32),
-        roughness: 0.82
-      }),
+      this.enhancePBRMaterial(
+        new THREE.MeshStandardMaterial({
+          color: 0x3a782c,
+          normalMap: this.textures.grassNormal,
+          normalScale: new THREE.Vector2(0.32, 0.32),
+          roughness: 0.82
+        }),
+        'foliage'
+      ),
       true,
       true
     );
@@ -511,21 +646,24 @@ export class World {
     inst.registerBucket(
       'urbanProp',
       this.unitBox,
-      new THREE.MeshStandardMaterial({
-        color: 0xffffff,
-        normalMap: this.textures.concreteDetailNormal,
-        normalScale: new THREE.Vector2(0.24, 0.24),
-        roughnessMap: this.textures.concreteDetailRough,
-        roughness: 0.72,
-        metalness: 0.32
-      }),
+      this.enhancePBRMaterial(
+        new THREE.MeshStandardMaterial({
+          color: 0xffffff,
+          normalMap: this.textures.concreteDetailNormal,
+          normalScale: new THREE.Vector2(0.24, 0.24),
+          roughnessMap: this.textures.concreteDetailRough,
+          roughness: 0.72,
+          metalness: 0.32
+        }),
+        'urban'
+      ),
       true,
       true
     );
     inst.registerBucket(
       'umbrellaCanopy',
       new THREE.ConeGeometry(1.55, 0.55, 8),
-      new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85 }),
+      this.enhancePBRMaterial(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85 }), 'urban'),
       true,
       true
     );
@@ -539,10 +677,23 @@ export class World {
     inst.registerBucket(
       'bench',
       this.unitBox,
-      new THREE.MeshStandardMaterial({ color: 0x6b482b, roughness: 0.85 }),
+      this.enhancePBRMaterial(new THREE.MeshStandardMaterial({ color: 0x6b482b, roughness: 0.85 }), 'urban'),
       false,
       true
     );
+    const contactShadowGeo = new THREE.PlaneGeometry(1, 1);
+    contactShadowGeo.rotateX(-Math.PI / 2);
+    this.contactShadowMat = new THREE.MeshBasicMaterial({
+      map: this.textures.contactShadow,
+      color: 0x05070c,
+      transparent: true,
+      opacity: 0.42,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -5,
+      polygonOffsetUnits: -5
+    });
+    inst.registerBucket('contactShadow', contactShadowGeo, this.contactShadowMat, false, false);
     return inst;
   }
 
@@ -1985,7 +2136,7 @@ export class World {
 
   createSharedMaterials() {
     const azulejoIndices = new Set([2, 5]);
-    return {
+    const mats = {
       facades: this.textures.facades.map((tex, idx) => {
         const isAzulejo = azulejoIndices.has(idx);
         return new THREE.MeshStandardMaterial({
@@ -2274,6 +2425,32 @@ export class World {
         new THREE.MeshStandardMaterial({ color: 0x5c2d6e, roughness: 0.85 })
       ]
     };
+
+    const groundKeys = new Set([
+      'asphalt',
+      'alleyAsphalt',
+      'sidewalkTop',
+      'rossioTop',
+      'parkGrass',
+      'parkPath',
+      'yardConcrete',
+      'plazaGranite',
+      'beachOverlay',
+      'beachSand',
+      'woodBoardwalk'
+    ]);
+    const skipKeys = new Set(['crownGlow', 'roadMarkingWhite', 'roadMarkingYellow', 'distantHills']);
+
+    for (const [key, val] of Object.entries(mats)) {
+      if (skipKeys.has(key)) continue;
+      const preset = groundKeys.has(key) ? 'ground' : 'urban';
+      if (Array.isArray(val)) {
+        for (const m of val) this.enhancePBRMaterial(m, preset);
+      } else {
+        this.enhancePBRMaterial(val, preset);
+      }
+    }
+    return mats;
   }
 
   createSkyTexture(theme) {
@@ -2323,29 +2500,69 @@ export class World {
 
   createEnvMapTexture(theme, pmrem) {
     const c = document.createElement('canvas');
-    c.width = 256;
-    c.height = 128;
+    c.width = 512;
+    c.height = 256;
     const ctx = c.getContext('2d');
-    const grad = ctx.createLinearGradient(0, 0, 0, 128);
+    const grad = ctx.createLinearGradient(0, 0, 0, 256);
     if (theme === 'sunset') {
-      grad.addColorStop(0.0, '#1c2c58');
-      grad.addColorStop(0.32, '#c86a4b');
-      grad.addColorStop(0.50, '#ffca78');
-      grad.addColorStop(0.56, '#6e4e3d');
-      grad.addColorStop(1.0, '#292220');
+      grad.addColorStop(0.0, '#162552');
+      grad.addColorStop(0.28, '#964f52');
+      grad.addColorStop(0.46, '#ef9650');
+      grad.addColorStop(0.505, '#ffd48a');
+      grad.addColorStop(0.54, '#7c6550');
+      grad.addColorStop(0.72, '#5a4435');
+      grad.addColorStop(1.0, '#2a2422');
     } else if (theme === 'night') {
-      grad.addColorStop(0.0, '#060c1f');
-      grad.addColorStop(0.45, '#192b52');
-      grad.addColorStop(0.54, '#242736');
-      grad.addColorStop(1.0, '#0d111a');
+      grad.addColorStop(0.0, '#040917');
+      grad.addColorStop(0.42, '#132448');
+      grad.addColorStop(0.51, '#263452');
+      grad.addColorStop(0.57, '#222636');
+      grad.addColorStop(1.0, '#0b0f18');
     } else {
-      grad.addColorStop(0.0, '#1d72cc');
-      grad.addColorStop(0.42, '#b8e0fa');
-      grad.addColorStop(0.52, '#a8b0b6');
-      grad.addColorStop(1.0, '#464d47');
+      grad.addColorStop(0.0, '#1668c4');
+      grad.addColorStop(0.36, '#7ec2f4');
+      grad.addColorStop(0.495, '#d6eeff');
+      grad.addColorStop(0.535, '#8f8472');
+      grad.addColorStop(0.74, '#6b5b49');
+      grad.addColorStop(1.0, '#3a3d3c');
     }
     ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, 256, 128);
+    ctx.fillRect(0, 0, 512, 256);
+
+    // Lóbulo direcional de coroa solar + difusão atmosférica para GI/IBL realista
+    const sunX = theme === 'day' ? 210 : 145;
+    const sunY = theme === 'day' ? 54 : theme === 'sunset' ? 112 : 76;
+    const sunR = theme === 'night' ? 46 : 86;
+    const sunGrad = ctx.createRadialGradient(sunX, sunY, 4, sunX, sunY, sunR);
+    if (theme === 'sunset') {
+      sunGrad.addColorStop(0.0, 'rgba(255, 245, 215, 0.96)');
+      sunGrad.addColorStop(0.32, 'rgba(255, 196, 112, 0.62)');
+      sunGrad.addColorStop(1.0, 'rgba(255, 150, 75, 0.0)');
+    } else if (theme === 'night') {
+      sunGrad.addColorStop(0.0, 'rgba(185, 210, 255, 0.55)');
+      sunGrad.addColorStop(0.4, 'rgba(90, 130, 210, 0.22)');
+      sunGrad.addColorStop(1.0, 'rgba(40, 70, 140, 0.0)');
+    } else {
+      sunGrad.addColorStop(0.0, 'rgba(255, 252, 236, 0.95)');
+      sunGrad.addColorStop(0.35, 'rgba(255, 244, 212, 0.45)');
+      sunGrad.addColorStop(1.0, 'rgba(220, 240, 255, 0.0)');
+    }
+    ctx.fillStyle = sunGrad;
+    ctx.fillRect(0, 0, 512, 256);
+
+    // Banda subtil de reflexo do Rio Tejo e brilho quente da calçada/terracota no hemisfério inferior
+    const tejoBand = ctx.createLinearGradient(0, 130, 0, 156);
+    tejoBand.addColorStop(0, theme === 'night' ? 'rgba(45, 76, 128, 0.22)' : 'rgba(195, 215, 230, 0.22)');
+    tejoBand.addColorStop(1, 'rgba(0, 0, 0, 0.0)');
+    ctx.fillStyle = tejoBand;
+    ctx.fillRect(0, 130, 512, 26);
+
+    const urbanBounce = ctx.createRadialGradient(340, 196, 12, 340, 196, 150);
+    urbanBounce.addColorStop(0, theme === 'night' ? 'rgba(140, 96, 48, 0.22)' : 'rgba(186, 146, 102, 0.24)');
+    urbanBounce.addColorStop(1, 'rgba(0, 0, 0, 0.0)');
+    ctx.fillStyle = urbanBounce;
+    ctx.fillRect(0, 128, 512, 128);
+
     const eqTex = new THREE.CanvasTexture(c);
     eqTex.encoding = THREE.sRGBEncoding;
     eqTex.mapping = THREE.EquirectangularReflectionMapping;
@@ -2412,15 +2629,23 @@ export class World {
     this.hemiLight = new THREE.HemisphereLight(0xffd299, 0x453428, 0.85);
     this.scene.add(this.hemiLight);
 
+    // Luz indireta de bounce GI (sem shadow map — custo GPU residual, ilumina fachadas em sombra)
+    this.bounceLight = new THREE.DirectionalLight(0xffdfb8, 0.30);
+    this.bounceLight.position.set(130, 58, -110);
+    this.bounceLight.castShadow = false;
+    this.scene.add(this.bounceLight);
+
     this.sunLight = new THREE.DirectionalLight(0xffbe75, 1.45);
     this.sunLight.position.set(-140, 145, 120);
     this.sunLight.castShadow = true;
     this.sunLight.shadow.mapSize.width = 2048;
     this.sunLight.shadow.mapSize.height = 2048;
-    this.sunLight.shadow.bias = -0.0005;
+    this.sunLight.shadow.bias = -0.00035;
+    this.sunLight.shadow.normalBias = 0.022;
+    this.sunLight.shadow.radius = 2.0;
     this.sunLight.shadow.camera.near = 15;
-    this.sunLight.shadow.camera.far = 540;
-    const d = 175;
+    this.sunLight.shadow.camera.far = 520;
+    const d = 140;
     this.sunLight.shadow.camera.left = -d;
     this.sunLight.shadow.camera.right = d;
     this.sunLight.shadow.camera.top = d;
@@ -2521,7 +2746,7 @@ export class World {
         this.scene.environment = this.envMaps[theme];
       }
       if (this.renderer) {
-        this.renderer.toneMappingExposure = theme === 'night' ? 1.06 : theme === 'sunset' ? 1.16 : 1.1;
+        this.renderer.toneMappingExposure = theme === 'night' ? 1.04 : theme === 'sunset' ? 1.14 : 1.08;
       }
     }
 
@@ -2533,6 +2758,37 @@ export class World {
     this.hemiLight.color.copy(hemiSky);
     this.hemiLight.groundColor.copy(hemiGround);
     this.hemiLight.intensity = hemiInt;
+
+    if (this.bounceLight) {
+      if (theme === 'sunset') {
+        this.bounceLight.color.setHex(0xe89b62);
+        this.bounceLight.intensity = 0.34;
+      } else if (theme === 'night') {
+        this.bounceLight.color.setHex(0x4b6aa0);
+        this.bounceLight.intensity = 0.18;
+      } else {
+        this.bounceLight.color.setHex(0xd9e8f5);
+        this.bounceLight.intensity = 0.30;
+      }
+    }
+    if (this.pbrUniforms) {
+      if (theme === 'sunset') {
+        this.pbrUniforms.uGIBounceColor.value.setHex(0xe59c63);
+        this.pbrUniforms.uGIBounceIntensity.value = 0.25;
+        this.pbrUniforms.uAOStrength.value = 0.48;
+      } else if (theme === 'night') {
+        this.pbrUniforms.uGIBounceColor.value.setHex(0x3a4d78);
+        this.pbrUniforms.uGIBounceIntensity.value = 0.14;
+        this.pbrUniforms.uAOStrength.value = 0.38;
+      } else {
+        this.pbrUniforms.uGIBounceColor.value.setHex(0xd9c8a9);
+        this.pbrUniforms.uGIBounceIntensity.value = 0.22;
+        this.pbrUniforms.uAOStrength.value = 0.46;
+      }
+    }
+    if (this.contactShadowMat) {
+      this.contactShadowMat.opacity = theme === 'night' ? 0.26 : theme === 'sunset' ? 0.44 : 0.40;
+    }
 
     const winGlow = this.nightFactor < 0.1 ? 0.03 : this.nightFactor < 0.5 ? 0.42 : 1.15;
     for (const m of this.materials.facades) m.emissiveIntensity = winGlow;
@@ -2879,6 +3135,7 @@ export class World {
       m.polygonOffset = true;
       m.polygonOffsetFactor = -1 - i;
       m.polygonOffsetUnits = -1 - i;
+      this.enhancePBRMaterial(m, 'ground');
       mats.push(m);
     }
     const assigned = [];
@@ -3290,14 +3547,17 @@ export class World {
   }
 
   buildGroundAndWater() {
-    this.cityFloorMat = new THREE.MeshStandardMaterial({
-      map: this.textures.calcada,
-      normalMap: this.textures.calcadaNormal,
-      normalScale: new THREE.Vector2(0.58, 0.58),
-      roughnessMap: this.textures.calcadaRough,
-      roughness: 1.0,
-      envMapIntensity: 0.52
-    });
+    this.cityFloorMat = this.enhancePBRMaterial(
+      new THREE.MeshStandardMaterial({
+        map: this.textures.calcada,
+        normalMap: this.textures.calcadaNormal,
+        normalScale: new THREE.Vector2(0.58, 0.58),
+        roughnessMap: this.textures.calcadaRough,
+        roughness: 1.0,
+        envMapIntensity: 0.52
+      }),
+      'ground'
+    );
     const cityFloor = new THREE.Mesh(
       new THREE.PlaneGeometry(880, 720),
       this.cityFloorMat
@@ -3983,6 +4243,7 @@ export class World {
     this.instancer.add('treeCanopy', x, y + 4.45 * scale, z, 2.05 * scale, 1.95 * scale, 2.05 * scale, scale * 2.1, leafHex);
     this.instancer.add('treeCanopy', x + 0.95 * scale, y + 3.95 * scale, z + 0.55 * scale, 1.45 * scale, 1.35 * scale, 1.45 * scale, scale * 1.2, leafHex);
     this.instancer.add('treeCanopy', x - 0.85 * scale, y + 4.15 * scale, z - 0.65 * scale, 1.35 * scale, 1.3 * scale, 1.35 * scale, scale * 3.4, leafHex);
+    this.instancer.add('contactShadow', x, y + 0.018, z, 4.8 * scale, 1, 4.8 * scale, 0);
   }
 
   addPineTree(x, y, z, scale = 1.0) {
@@ -3990,6 +4251,7 @@ export class World {
     this.instancer.add('treeTrunk', x, y + h * 0.5, z, 0.78 * scale, h, 0.78 * scale, 0, null, 0.04, 0.03);
     this.instancer.add('treeCanopy', x, y + h + 0.45 * scale, z, 3.05 * scale, 1.05 * scale, 3.05 * scale, x * 0.2, 0x265224);
     this.instancer.add('treeCanopy', x + 0.9 * scale, y + h + 0.75 * scale, z - 0.5 * scale, 1.85 * scale, 0.82 * scale, 1.85 * scale, z * 0.3, 0x2e612b);
+    this.instancer.add('contactShadow', x, y + 0.018, z, 5.8 * scale, 1, 5.8 * scale, 0);
   }
 
   addPalmTree(x, y, z, scale = 1.0) {
@@ -4003,6 +4265,7 @@ export class World {
       const fz = z + Math.cos(ang) * 1.1 * scale;
       this.instancer.add('palmFrond', fx, topY - 0.12 * scale, fz, scale, scale, scale * 1.05, ang, null, 0.42, 0);
     }
+    this.instancer.add('contactShadow', x, y + 0.018, z, 4.4 * scale, 1, 4.4 * scale, 0);
   }
 
   addLisbonKiosk(x, y, z, colorHex = 0x1b4d36) {
@@ -4029,12 +4292,14 @@ export class World {
     );
     glow.position.set(x, y + 2.05, z);
     this.scene.add(base, counter, dome, glow);
+    this.instancer.add('contactShadow', x, y + 0.018, z, 6.2, 1, 6.2, 0);
     this.addBoxCollider(x - 2.3, x + 2.3, z - 2.3, z + 2.3, y + 4.4, 'Quiosque Lisboa', y);
 
     for (const [ox, oz, col] of [[-4.2, 1.4, 0xd9c79e], [4.2, -1.2, 0x9e2a2b], [0.4, 4.3, 0x1e5c3a]]) {
       this.instancer.add('urbanProp', x + ox, y + 0.42, z + oz, 0.9, 0.84, 0.9, 0, 0x5c4028);
       this.instancer.add('urbanProp', x + ox, y + 1.25, z + oz, 0.08, 2.1, 0.08, 0, 0x2a2f38);
       this.instancer.add('umbrellaCanopy', x + ox, y + 2.35, z + oz, 0.85, 0.85, 0.85, ox, col);
+      this.instancer.add('contactShadow', x + ox, y + 0.018, z + oz, 3.0, 1, 3.0, 0);
     }
   }
 
@@ -4588,6 +4853,7 @@ export class World {
     podium.castShadow = true;
     podium.receiveShadow = true;
     this.scene.add(podium);
+    this.instancer.add('contactShadow', cx, swTop + 0.018, cz, w + 2.8, 1, d + 2.8, yaw);
     this.addParapetRim(cx, cz, swTop + podiumH, w, d, yaw, 0.55, 0.38, 0x9aa4b2);
 
     const sb1 = 0.78 + (seed % 3) * 0.05;
@@ -4670,6 +4936,7 @@ export class World {
     body.castShadow = true;
     body.receiveShadow = true;
     this.scene.add(body);
+    this.instancer.add('contactShadow', cx, swTop + 0.018, cz, w + 2.2, 1, d + 2.2, yaw);
 
     const awMat = this.materials.awnings[seed % this.materials.awnings.length];
     const awPos = this.localToWorld(cx, cz, yaw, 0, -(d * 0.5 + 0.85));
@@ -4758,6 +5025,7 @@ export class World {
     house.castShadow = true;
     house.receiveShadow = true;
     this.scene.add(house);
+    this.instancer.add('contactShadow', cx, swTop + 0.018, cz, hw + 2.0, 1, hd + 2.0, yaw);
 
     if (fit.w > hw + 4.2 && seed % 2 === 0) {
       const garPos = this.localToWorld(cx, cz, yaw, hw * 0.5 + 1.8, hd * 0.12);
@@ -4825,6 +5093,7 @@ export class World {
     warehouse.castShadow = true;
     warehouse.receiveShadow = true;
     this.scene.add(warehouse);
+    this.instancer.add('contactShadow', whPos.x, swTop + 0.018, whPos.z, whW + 2.6, 1, whD + 2.6, yaw);
 
     const flatCap = new THREE.Mesh(this.unitBox, this.materials.flatRoof);
     flatCap.scale.set(whW - 0.2, 0.25, whD - 0.2);
@@ -5699,6 +5968,7 @@ export class World {
           this.instancer.add('urbanProp', px, sandH + 1.1, uz, 0.1, 2.2, 0.1, 0, 0x6b4c32);
           this.instancer.add('umbrellaCanopy', px, sandH + 2.25, uz, 1.05, 1.0, 1.05, uz * 0.3, umbColors[umbIdx % umbColors.length]);
           this.instancer.add('urbanProp', px + 1.15, sandH + 0.18, uz + 0.6, 1.7, 0.14, 0.72, 0.1, 0xf2eee4);
+          this.instancer.add('contactShadow', px, sandH + 0.025, uz, 3.6, 1, 3.6, 0);
           umbIdx++;
         }
       }
@@ -5730,6 +6000,7 @@ export class World {
       barSign.position.set(bxBar - 1.5, bh + 3.85, bzBar);
       barSign.rotation.y = -Math.PI / 2;
       this.scene.add(barDeck, barHut, barRoof, barGlow, barSign);
+      this.instancer.add('contactShadow', bxBar, bh + 0.025, bzBar, 9.2, 1, 12.2, 0);
       this.addBoxCollider(bxBar - 1.6, bxBar + 3.1, bzBar - 3.2, bzBar + 3.2, bh + 4.2, title, bh);
     }
 
@@ -6444,6 +6715,7 @@ export class World {
     g.position.set(x, sy, z);
     g.rotation.y = yaw;
     this.scene.add(g);
+    this.instancer.add('contactShadow', x, sy + 0.018, z, 1.45, 1, 1.45, 0);
     this.streetLights.push({ bulbMat, cone, pointLight });
   }
 
@@ -6487,8 +6759,10 @@ export class World {
     jetMesh.position.y = 2.6;
     jetMesh.visible = false;
     g.add(body, jetMesh);
-    g.position.set(x, this.getStaticSurfaceHeight(x, z), z);
+    const hyY = this.getStaticSurfaceHeight(x, z);
+    g.position.set(x, hyY, z);
     this.scene.add(g);
+    this.instancer.add('contactShadow', x, hyY + 0.018, z, 0.95, 1, 0.95, 0);
     this.hydrants.push({ x, z, mesh: g, body, jetMesh, broken: false, sprayTimer: 0 });
   }
 
