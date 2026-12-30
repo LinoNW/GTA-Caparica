@@ -336,7 +336,7 @@ export class World {
     this.playerStartPos = { x: 84, z: 184 };
     this.groveMarkerPos = { x: 91.5, z: 184 };
     this.cjGaragePos = { x: 88, z: 168 };
-    this.bridgeEntryPos = { x: -154, z: 192 };
+    this.bridgeEntryPos = { x: -224, z: 120 };
     this.divinaGulaPos = { x: -384, z: 813, y: 10, radius: 5.0 };
 
     this.payNSprays = [
@@ -390,7 +390,6 @@ export class World {
     this.buildUrbanDistrictsAndBlocks();
     this.finalizeRoadMarkingsMesh();
     this.buildTramsAndFerries();
-    this.buildStuntRamps();
     this.buildStreetFurnitureAndLights();
 
     this.instancer.flush(this.scene);
@@ -707,7 +706,6 @@ float pbrNoise2D( vec2 p ) {
       { type: 'box', minX: 84, maxX: 124, minZ: -112, maxZ: -72, y: 0 },
       { type: 'box', minX: -133, maxX: -105, minZ: -199, maxZ: -173, y: 0 },
       { type: 'box', minX: -237, maxX: -211, minZ: 118, maxZ: 225, y: 0 },
-      { type: 'box', minX: -217, maxX: -146, minZ: 181, maxZ: 202, y: 0 },
       { type: 'box', minX: -252, maxX: -196, minZ: 590, maxZ: 622, y: 10 },
       { type: 'box', minX: -166, maxX: -138, minZ: 624, maxZ: 649, y: 10 }
     ];
@@ -5690,51 +5688,10 @@ float pbrNoise2D( vec2 p ) {
     westRail.rotation.x = -upAngle;
     this.scene.add(westRail);
 
-    const e1Run = 59;
-    const e1Rise = (e1Run / upRun) * upRise;
-    const e1Rail = new THREE.Mesh(new THREE.BoxGeometry(0.6, 1.5, Math.hypot(e1Run, e1Rise)), red);
-    e1Rail.position.set(bx + 9.7, e1Rise / 2 + 0.7, 124 + e1Run / 2);
-    e1Rail.rotation.x = -upAngle;
-    this.scene.add(e1Rail);
-
-    const e2Run = 39;
-    const e2StartY = ((201 - 124) / upRun) * upRise;
-    const e2Rise = upRise - e2StartY;
-    const e2Rail = new THREE.Mesh(new THREE.BoxGeometry(0.6, 1.5, Math.hypot(e2Run, e2Rise)), red);
-    e2Rail.position.set(bx + 9.7, e2StartY + e2Rise / 2 + 0.7, 201 + e2Run / 2);
-    e2Rail.rotation.x = -upAngle;
-    this.scene.add(e2Rail);
-
-    const sideRun = 60;
-    const sideRise = ((192 - 124) / upRun) * upRise;
-    const sideLen = Math.hypot(sideRun, sideRise);
-    const sideAngle = Math.atan2(sideRise, sideRun);
-    const sideCenterX = -154 - sideRun / 2;
-    const sideDeck = new THREE.Mesh(new THREE.BoxGeometry(sideLen, 1.1, 14), roadMat);
-    sideDeck.position.set(sideCenterX, sideRise / 2 - 0.55 * Math.cos(sideAngle), 192);
-    sideDeck.rotation.z = -sideAngle;
-    sideDeck.receiveShadow = true;
-    this.scene.add(sideDeck);
-
-    for (const sz of [184.8, 199.2]) {
-      const sRail = new THREE.Mesh(new THREE.BoxGeometry(sideLen, 1.35, 0.55), red);
-      sRail.position.set(sideCenterX, sideRise / 2 + 0.65, sz);
-      sRail.rotation.z = -sideAngle;
-      this.scene.add(sRail);
-    }
-
-    this.addHighwayGantry(-154, 0, 192, '▲ SUBIDA PONTE 25 DE ABRIL ▲', 'ACESSO DIRETO • ALMADA • DIVINA GULA', Math.PI / 2);
-    for (const ax of [-152, -160, -170]) {
-      const onSlope = ax < -154;
-      const ay = onSlope ? ((-154 - ax) / sideRun) * sideRise + 0.04 : this.roadHeights.markings;
-      const arr = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 1.0), arrowMat);
-      arr.rotation.order = 'ZYX';
-      arr.rotation.x = -Math.PI / 2;
-      if (onSlope) arr.rotation.z = -sideAngle;
-      arr.position.set(ax, ay, 192);
-      this.scene.add(arr);
-    }
-    this.addHighwayGantry(-88, 0, 204, '← PONTE 25 DE ABRIL (60m)', 'SEGUE EM FRENTE PELA RIBEIRA DAS NAUS', Math.PI / 2);
+    const eastRail = new THREE.Mesh(new THREE.BoxGeometry(0.6, 1.5, upLen), red);
+    eastRail.position.set(bx + 9.7, upRise / 2 + 0.7, upCenterZ);
+    eastRail.rotation.x = -upAngle;
+    this.scene.add(eastRail);
 
     for (const [pz, ph] of [
       [168, 10.2],
@@ -6473,205 +6430,6 @@ float pbrNoise2D( vec2 p ) {
     });
   }
 
-  sampleRampProfile(r, s) {
-    const ss = Math.max(0, Math.min(r.l, s));
-    if (ss <= r.bevelLen) {
-      const u = ss / r.bevelLen;
-      const slope = r.tanAngle * u;
-      const elevation = 0.5 * r.bevelLen * r.tanAngle * u * u;
-      return { elevation, y: r.baseY + elevation, slope, pitch: Math.atan(slope) };
-    }
-    const bevelRise = 0.5 * r.bevelLen * r.tanAngle;
-    const elevation = Math.min(r.height, bevelRise + (ss - r.bevelLen) * r.tanAngle);
-    return { elevation, y: r.baseY + elevation, slope: r.tanAngle, pitch: r.angleRad };
-  }
-
-  createRampGeometry(r) {
-    const hw = r.w / 2;
-    const hl = r.l / 2;
-    const sList = [];
-    const bevelSegs = 8;
-    const mainSegs = 4;
-    for (let i = 0; i <= bevelSegs; i++) sList.push((r.bevelLen * i) / bevelSegs);
-    for (let i = 1; i <= mainSegs; i++) sList.push(r.bevelLen + ((r.l - r.bevelLen) * i) / mainSegs);
-
-    const pos = [];
-    const uv = [];
-    const tri = (a, b, c) => {
-      for (const v of [a, b, c]) {
-        pos.push(v.x, v.y, v.z);
-        uv.push(v.u, v.v);
-      }
-    };
-    const V = (x, y, z, u, v) => ({ x, y, z, u, v });
-    const TEX = 2.4;
-
-    for (let i = 0; i < sList.length - 1; i++) {
-      const s0 = sList[i];
-      const s1 = sList[i + 1];
-      const e0 = this.sampleRampProfile(r, s0).elevation;
-      const e1 = this.sampleRampProfile(r, s1).elevation;
-      const z0 = hl - s0;
-      const z1 = hl - s1;
-
-      const TL0 = V(-hw, e0, z0, 0, s0 / TEX);
-      const TR0 = V(hw, e0, z0, 1, s0 / TEX);
-      const TL1 = V(-hw, e1, z1, 0, s1 / TEX);
-      const TR1 = V(hw, e1, z1, 1, s1 / TEX);
-      tri(TL0, TR0, TR1);
-      tri(TL0, TR1, TL1);
-
-      const BL0 = V(-hw, 0, z0, s0 / TEX, 0);
-      const BL1 = V(-hw, 0, z1, s1 / TEX, 0);
-      const SL0 = V(-hw, e0, z0, s0 / TEX, e0 / TEX);
-      const SL1 = V(-hw, e1, z1, s1 / TEX, e1 / TEX);
-      tri(SL0, BL1, BL0);
-      tri(SL0, SL1, BL1);
-
-      const BR0 = V(hw, 0, z0, s0 / TEX, 0);
-      const BR1 = V(hw, 0, z1, s1 / TEX, 0);
-      const SR0 = V(hw, e0, z0, s0 / TEX, e0 / TEX);
-      const SR1 = V(hw, e1, z1, s1 / TEX, e1 / TEX);
-      tri(SR0, BR0, BR1);
-      tri(SR0, BR1, SR1);
-    }
-
-    const eTop = this.sampleRampProfile(r, r.l).elevation;
-    const bTL = V(-hw, eTop, -hl, 0, eTop / TEX);
-    const bTR = V(hw, eTop, -hl, 1, eTop / TEX);
-    const bBL = V(-hw, 0, -hl, 0, 0);
-    const bBR = V(hw, 0, -hl, 1, 0);
-    tri(bTL, bBR, bBL);
-    tri(bTL, bTR, bBR);
-
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-    geo.computeVertexNormals();
-    return geo;
-  }
-
-  addRampContextProps(group, r) {
-    const hw = r.w / 2;
-    const hl = r.l / 2;
-    const coneMat = new THREE.MeshStandardMaterial({ color: 0xff6a1a, roughness: 0.6 });
-    const whiteMat = new THREE.MeshStandardMaterial({ color: 0xf4f4f4, roughness: 0.6 });
-    const addCone = (lx, lz) => {
-      const cone = new THREE.Mesh(new THREE.ConeGeometry(0.26, 0.72, 8), coneMat);
-      cone.position.set(lx, 0.36, lz);
-      const band = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.2, 0.12, 8), whiteMat);
-      band.position.set(lx, 0.38, lz);
-      group.add(cone, band);
-    };
-    const addBarrier = (lx, lz) => {
-      const b = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.5, 2.4), coneMat);
-      b.position.set(lx, 0.62, lz);
-      const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.16, 2.4), whiteMat);
-      stripe.position.set(lx, 0.68, lz);
-      const leg1 = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.4, 0.1), this.materials.iron);
-      leg1.position.set(lx, 0.2, lz - 0.9);
-      const leg2 = leg1.clone();
-      leg2.position.z = lz + 0.9;
-      group.add(b, stripe, leg1, leg2);
-    };
-    const addSign = (lx, lz, title, sub) => {
-      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 2.6, 6), this.materials.iron);
-      post.position.set(lx, 1.3, lz);
-      const sign = new THREE.Mesh(
-        new THREE.PlaneGeometry(2.8, 0.9),
-        new THREE.MeshBasicMaterial({ map: this.textures.signTex('#d9731a', '#111111', title, sub), side: THREE.DoubleSide })
-      );
-      sign.position.set(lx, 2.5, lz);
-      group.add(post, sign);
-    };
-
-    if (r.context === 'roadworks') {
-      for (let k = 0; k < 4; k++) {
-        const lz = hl + 1.4 + k * 1.7;
-        const off = hw + 0.5 + k * 0.28;
-        addCone(-off, lz);
-        addCone(off, lz);
-      }
-      for (const sx of [-1, 1]) {
-        addBarrier(sx * (hw + 0.7), hl - 1.4);
-        addBarrier(sx * (hw + 0.7), -hl + 1.4);
-      }
-      addSign(hw + 1.7, hl + 3.5, 'OBRAS', 'RAMPA DE TRABALHO');
-    } else if (r.context === 'docks') {
-      addCone(-(hw + 0.5), hl + 1.2);
-      addCone(hw + 0.5, hl + 1.2);
-      addSign(hw + 1.6, hl + 3.2, 'DOCAS', 'CARGA & DESCARGA');
-    } else {
-      addCone(-(hw + 0.5), hl + 1.2);
-      addCone(hw + 0.5, hl + 1.2);
-      addSign(hw + 1.5, hl + 3.0, 'SALTO', 'RAMPA ACROBÁTICA');
-    }
-  }
-
-  addStuntRamp(id, name, x, z, w, angleDeg, yaw, height, baseY = null, context = 'roadworks') {
-    const resolvedBaseY = baseY !== null ? baseY : this.getStaticSurfaceHeight(x, z);
-    const clampedW = Math.max(3.2, Math.min(4.8, w));
-    const clampedDeg = Math.max(12, Math.min(22, angleDeg));
-    const angleRad = (clampedDeg * Math.PI) / 180;
-    const tanAngle = Math.tan(angleRad);
-    const run = height / tanAngle;
-    const bevelLen = Math.min(1.7, 0.35 * run);
-    const l = run + 0.5 * bevelLen;
-
-    const r = { id, name, x, z, w: clampedW, l, yaw, height, baseY: resolvedBaseY, angleDeg: clampedDeg, angleRad, tanAngle, bevelLen, context };
-
-    const group = new THREE.Group();
-    const rampMesh = new THREE.Mesh(
-      this.createRampGeometry(r),
-      new THREE.MeshStandardMaterial({ map: this.textures.rampStripes, roughness: 0.75 })
-    );
-    rampMesh.castShadow = true;
-    rampMesh.receiveShadow = true;
-    group.add(rampMesh);
-
-    const startP = this.sampleRampProfile(r, bevelLen);
-    const dz = r.l - bevelLen;
-    const dy = r.height - startP.elevation;
-    const railLen = Math.hypot(dz, dy);
-    const railTilt = Math.atan2(dy, dz);
-    const railMat = new THREE.MeshStandardMaterial({ color: 0xe6b94c, roughness: 0.6 });
-    for (const sx of [-1, 1]) {
-      const rail = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.16, railLen), railMat);
-      rail.position.set(sx * (clampedW / 2 - 0.06), startP.elevation + dy / 2 + 0.07, l / 2 - bevelLen - dz / 2);
-      rail.rotation.x = railTilt;
-      group.add(rail);
-    }
-
-    const baseLine = new THREE.Mesh(
-      new THREE.PlaneGeometry(clampedW, 0.28),
-      new THREE.MeshBasicMaterial({
-        color: 0xf5c518,
-        polygonOffset: true,
-        polygonOffsetFactor: -10,
-        polygonOffsetUnits: -10
-      })
-    );
-    baseLine.rotation.x = -Math.PI / 2;
-    baseLine.position.set(0, 0.015, l / 2 + 0.3);
-    group.add(baseLine);
-
-    this.addRampContextProps(group, r);
-
-    group.position.set(x, resolvedBaseY, z);
-    group.rotation.y = yaw;
-    this.scene.add(group);
-    this.ramps.push(r);
-  }
-
-  buildStuntRamps() {
-    this.addStuntRamp(1, 'Salto da Praça do Comércio', 24, 174, 4.2, 16.5, 0, 2.0, 0, 'alley');
-    this.addStuntRamp(2, 'Salto da Ribeira das Naus', -18, 204, 3.8, 16, Math.PI / 2, 1.95, this.roadHeights.straightRoad, 'roadworks');
-    this.addStuntRamp(3, 'Salto do IC20 (Caparica)', -298, 668, 3.8, 15.5, Math.PI / 2, 1.9, 10 + this.roadHeights.straightRoad, 'roadworks');
-    this.addStuntRamp(4, 'Salto da Av. da Liberdade', 6.4, -96, 3.6, 15.5, 0, 1.85, this.roadHeights.straightRoad, 'roadworks');
-    this.addStuntRamp(5, 'Salto Diagonal Almirante Reis', 148, -195, 3.8, 16.5, -0.48, 2.0, null, 'roadworks');
-    this.addStuntRamp(6, 'Salto das Docas de Alcântara', -167.5, 152, 3.8, 16, 0, 1.9, null, 'docks');
-  }
-
   addStreetLamp(x, z, withPointLight = false, baseY = null, yaw = 0) {
     const g = new THREE.Group();
     const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.18, 7.2, 6), this.materials.iron);
@@ -7035,7 +6793,6 @@ float pbrNoise2D( vec2 p ) {
 
   isOnRoadAsphalt(x, z, y = 0, margin = 0.2) {
     if (x >= -234.5 && x <= -213.5 && z >= 124 && z <= 590 && (z >= 218 || y >= 4)) return true;
-    if (x >= -214.5 && x <= -152 && z >= 184.5 && z <= 199.5) return true;
 
     for (const r of this.roads) {
       const ry = r.y || 0;
@@ -7288,41 +7045,6 @@ float pbrNoise2D( vec2 p ) {
   }
 
   getGroundHeight(x, z, currentY = 0) {
-    // 1. Rampas de Salto Acrobático (perfil parabólico sampleRampProfile)
-    for (const r of this.ramps) {
-      const dx = x - r.x;
-      const dz = z - r.z;
-      const cos = Math.cos(-r.yaw);
-      const sin = Math.sin(-r.yaw);
-      const lx = dx * cos - dz * sin;
-      const lz = dx * sin + dz * cos;
-      if (Math.abs(lx) <= r.w / 2 + 0.3 && Math.abs(lz) <= r.l / 2 + 0.3) {
-        const s = r.l / 2 - lz;
-        const prof = this.sampleRampProfile(r, s);
-        if (Math.abs(currentY - prof.y) < 5.5) {
-          return {
-            y: prof.y,
-            onRamp: true,
-            rampId: r.id,
-            rampName: r.name,
-            rampYaw: r.yaw,
-            rampPitch: prof.pitch,
-            slopeFactor: prof.slope
-          };
-        }
-      }
-    }
-
-    // 2A. Rampa Direta da Ribeira das Naus -> Ponte 25 de Abril
-    if (x >= -214.5 && x <= -153 && z >= 185 && z <= 199) {
-      const sideRise = ((192 - 124) / 116) * 28;
-      const t = Math.max(0, Math.min(1, (-154 - x) / 60));
-      const rampY = t * sideRise;
-      if (x >= -165 || currentY >= rampY - 4.5) {
-        return { y: rampY, onRamp: false, onBridge: true, bridgePitch: 0 };
-      }
-    }
-
     // 2B. Tabuleiro e Viadutos da Ponte 25 de Abril
     if (x >= -234.5 && x <= -213.5 && z >= 124 && z <= 590) {
       let bridgeY = 28;
@@ -7556,7 +7278,7 @@ float pbrNoise2D( vec2 p ) {
             if (rx < minBx) {
               rx = minBx;
               nx = 1;
-            } else if (rx > maxBx && (rz < 184.5 || rz > 199.5)) {
+            } else if (rx > maxBx) {
               rx = maxBx;
               nx = -1;
             }
@@ -7602,22 +7324,6 @@ float pbrNoise2D( vec2 p ) {
         }
       }
 
-      // Guardas laterais da rampa da Ribeira das Naus (mantém compatibilidade com condução)
-      if (rx >= -214.5 && rx <= -162 && rz >= 184 && rz <= 200 && y >= 2.2) {
-        const sideRise = ((192 - 124) / 116) * 28;
-        const rampY = Math.max(0, Math.min(1, (-154 - rx) / 60)) * sideRise;
-        if (y < rampY + 1.35) {
-          const minRz = 185.4 + radius;
-          const maxRz = 198.6 - radius;
-          if (rz < minRz) {
-            rz = minRz;
-            nz = 1;
-          } else if (rz > maxRz) {
-            rz = maxRz;
-            nz = -1;
-          }
-        }
-      }
     }
 
     if (options.keepOnLand && rz >= 148 && rz <= 220 && onBridgeCorridor && y >= 5.2) {
@@ -7626,21 +7332,9 @@ float pbrNoise2D( vec2 p ) {
       if (rx < minBx) {
         rx = minBx;
         nx = 1;
-      } else if (rx > maxBx && (rz < 184.5 || rz > 199.5)) {
+      } else if (rx > maxBx) {
         rx = maxBx;
         nx = -1;
-      }
-    }
-
-    if (options.keepOnLand && rx >= -214.5 && rx <= -162 && rz >= 184 && rz <= 200 && y >= 2.2) {
-      const minRz = 185.4 + radius;
-      const maxRz = 198.6 - radius;
-      if (rz < minRz) {
-        rz = minRz;
-        nz = 1;
-      } else if (rz > maxRz) {
-        rz = maxRz;
-        nz = -1;
       }
     }
 

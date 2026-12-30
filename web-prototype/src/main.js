@@ -99,6 +99,8 @@ class Game {
     this.cameraDistMode = 0; // 0: normal, 1: afastada, 2: perto
     this.isMouseDragging = false;
     this.mouseLookTimer = 0;
+    this.lastMouseX = null;
+    this.lastMouseY = null;
 
     this.input = {
       forward: false,
@@ -253,9 +255,7 @@ class Game {
     this.renderer.domElement.addEventListener('mousedown', (e) => {
       if (!this.started || this.paused) return;
       this.sound.init();
-      if (document.pointerLockElement !== this.renderer.domElement && this.renderer.domElement.requestPointerLock) {
-        this.renderer.domElement.requestPointerLock();
-      }
+      this.requestGamePointerLock();
       if (e.button === 0) {
         this.input.fire = true;
         this.isMouseDragging = true;
@@ -269,14 +269,43 @@ class Game {
       }
     });
 
+    const resetMouseRef = () => {
+      this.lastMouseX = null;
+      this.lastMouseY = null;
+    };
+    document.addEventListener('pointerlockchange', resetMouseRef);
+    window.addEventListener('blur', resetMouseRef);
+    document.addEventListener('mouseleave', resetMouseRef);
+
+    // Câmara livre: roda sempre ao mexer o rato, sem precisar de clicar
     window.addEventListener('mousemove', (e) => {
-      if (!this.started || this.paused) return;
-      const locked = document.pointerLockElement === this.renderer.domElement;
-      if (locked || this.isMouseDragging) {
-        this.cameraYaw -= e.movementX * 0.0028;
-        this.cameraPitch = Math.max(-0.45, Math.min(0.68, this.cameraPitch + e.movementY * 0.0022));
-        this.mouseLookTimer = 1.6;
+      if (!this.started || this.paused) {
+        this.lastMouseX = e.clientX;
+        this.lastMouseY = e.clientY;
+        return;
       }
+      const locked = document.pointerLockElement === this.renderer.domElement;
+      let dx = 0;
+      let dy = 0;
+      if (locked) {
+        dx = e.movementX || 0;
+        dy = e.movementY || 0;
+      } else {
+        if (this.lastMouseX !== null && this.lastMouseY !== null) {
+          dx = e.clientX - this.lastMouseX;
+          dy = e.clientY - this.lastMouseY;
+        } else if (e.movementX || e.movementY) {
+          dx = e.movementX || 0;
+          dy = e.movementY || 0;
+        }
+        this.lastMouseX = e.clientX;
+        this.lastMouseY = e.clientY;
+      }
+      if (dx === 0 && dy === 0) return;
+      if (Math.abs(dx) > 180 || Math.abs(dy) > 180) return;
+      this.cameraYaw -= dx * 0.0028;
+      this.cameraPitch = Math.max(-0.45, Math.min(0.68, this.cameraPitch + dy * 0.0022));
+      this.mouseLookTimer = 1.6;
     });
 
     window.addEventListener(
@@ -395,9 +424,23 @@ class Game {
     }
   }
 
+  requestGamePointerLock() {
+    if (!this.started || this.paused) return;
+    const el = this.renderer && this.renderer.domElement;
+    if (el && document.pointerLockElement !== el && el.requestPointerLock) {
+      try {
+        const lockRes = el.requestPointerLock();
+        if (lockRes && typeof lockRes.catch === 'function') lockRes.catch(() => {});
+      } catch (_) {}
+    }
+  }
+
   startGame() {
     this.sound.init();
     this.started = true;
+    this.lastMouseX = null;
+    this.lastMouseY = null;
+    this.requestGamePointerLock();
     this.dom.startScreen.classList.add('hidden');
     this.dom.hud.classList.remove('hidden');
     this.showNotification(
@@ -405,18 +448,23 @@ class Game {
     );
   }
 
-  closeAllModals() {
+  closeAllModals(reLock = true) {
     this.paused = false;
     this.dom.helpModal.classList.add('hidden');
     this.dom.shopModal.classList.add('hidden');
     this.dom.fullmapModal.classList.add('hidden');
+    if (this.started && reLock) {
+      this.lastMouseX = null;
+      this.lastMouseY = null;
+      this.requestGamePointerLock();
+    }
   }
 
   toggleModal(which, forceOpen) {
     const mapEl = { help: this.dom.helpModal, shop: this.dom.shopModal, map: this.dom.fullmapModal }[which];
     if (!mapEl) return;
     const shouldOpen = forceOpen !== undefined ? forceOpen : mapEl.classList.contains('hidden');
-    this.closeAllModals();
+    this.closeAllModals(!shouldOpen);
     if (shouldOpen) {
       this.paused = true;
       mapEl.classList.remove('hidden');
@@ -734,7 +782,7 @@ class Game {
     } else if (p.wantedLevel > 0) {
       prompt = 'Vai a uma Oficina Pay \'n\' Spray [P] em Alcântara ou Marquês para despistar a PSP!';
     } else if (p.x >= -248 && p.x <= -205 && p.z >= 165 && p.z <= 217 && p.y < 3.5) {
-      prompt = 'Subida para a Ponte 25 de Abril: rampa verde logo à tua direita em Ribeira das Naus (x=-146) ou a Norte (z=124)!';
+      prompt = 'Subida para a Ponte 25 de Abril: segue a Norte até à entrada do viaduto em Alcântara (z=124)!';
     }
 
     if (prompt) {
@@ -861,7 +909,6 @@ class Game {
     // Ponte 25 de Abril + Rampa Direta da Ribeira das Naus
     ctx.fillStyle = '#d63329';
     ctx.fillRect(half + (-233.5 - p.x) * scale, half + (124 - p.z) * scale, 19 * scale, 468 * scale);
-    ctx.fillRect(half + (-215 - p.x) * scale, half + (185 - p.z) * scale, 70 * scale, 14 * scale);
 
     // Elétricos 28 amarelos em movimento!
     ctx.fillStyle = '#facc15';
@@ -901,7 +948,7 @@ class Game {
       this.drawRadarBlip(ctx, half, scale, pns.x, pns.z, '#f5b942', 'P');
     }
     this.drawRadarBlip(ctx, half, scale, this.world.ammuNationPos.x, this.world.ammuNationPos.z, '#f59e0b', 'A');
-    this.drawRadarBlip(ctx, half, scale, -154, 192, '#38bdf8', 'P25');
+    this.drawRadarBlip(ctx, half, scale, this.world.bridgeEntryPos.x, this.world.bridgeEntryPos.z, '#38bdf8', 'P25');
     this.drawRadarBlip(ctx, half, scale, this.world.divinaGulaPos.x, this.world.divinaGulaPos.z, '#38d353', 'DG');
 
     const radarTarget = this.customWaypoint || this.missions.missionTarget;
@@ -1050,7 +1097,6 @@ class Game {
     // Ponte 25 de Abril + Rampa Direta da Ribeira das Naus!
     ctx.fillStyle = '#d63329';
     ctx.fillRect(toX(-233.5), toY(124), 19 * scX, 468 * scY);
-    ctx.fillRect(toX(-215), toY(185), 70 * scX, 14 * scY);
 
     // Etiquetas de Distritos Urbanos & Locais Icónicos
     ctx.font = 'bold 10.5px Trebuchet MS';
