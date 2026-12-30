@@ -59,8 +59,141 @@ export class EntityManager {
     this.scene.add(this.muzzleLight);
     this.muzzleTimer = 0;
 
+    this.initVisualAssets();
+
     this.player = this.createPlayer();
     this.spawnInitialWorldEntities();
+  }
+
+  initVisualAssets() {
+    // 1. Textura Gaussiana de soft contact shadow para veículos (chassis + reforço junto às 4 rodas)
+    const vCanvas = document.createElement('canvas');
+    vCanvas.width = 128;
+    vCanvas.height = 256;
+    const vCtx = vCanvas.getContext('2d');
+    vCtx.clearRect(0, 0, 128, 256);
+
+    const drawSoftOval = (ctx, cx, cy, rx, ry, alpha) => {
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.scale(rx, ry);
+      const g = ctx.createRadialGradient(0, 0, 0.12, 0, 0, 1);
+      g.addColorStop(0.0, `rgba(0,0,0,${alpha})`);
+      g.addColorStop(0.48, `rgba(0,0,0,${alpha * 0.62})`);
+      g.addColorStop(0.82, `rgba(0,0,0,${alpha * 0.18})`);
+      g.addColorStop(1.0, 'rgba(0,0,0,0.0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(0, 0, 1, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    };
+    drawSoftOval(vCtx, 64, 128, 56, 118, 0.72);
+    drawSoftOval(vCtx, 64, 128, 42, 96, 0.56);
+    for (const [wx, wy] of [
+      [34, 62],
+      [94, 62],
+      [34, 194],
+      [94, 194]
+    ]) {
+      drawSoftOval(vCtx, wx, wy, 18, 28, 0.36);
+    }
+    this.vehicleShadowTex = new THREE.CanvasTexture(vCanvas);
+    this.vehicleShadowTex.wrapS = THREE.ClampToEdgeWrapping;
+    this.vehicleShadowTex.wrapT = THREE.ClampToEdgeWrapping;
+    this.vehicleShadowTex.encoding = THREE.LinearEncoding;
+
+    // 2. Textura Gaussiana de soft contact shadow sob pés de jogador e NPCs
+    const pCanvas = document.createElement('canvas');
+    pCanvas.width = 64;
+    pCanvas.height = 64;
+    const pCtx = pCanvas.getContext('2d');
+    pCtx.clearRect(0, 0, 64, 64);
+    const pGrad = pCtx.createRadialGradient(32, 32, 3, 32, 32, 30);
+    pGrad.addColorStop(0.0, 'rgba(0,0,0,0.88)');
+    pGrad.addColorStop(0.45, 'rgba(0,0,0,0.52)');
+    pGrad.addColorStop(0.78, 'rgba(0,0,0,0.16)');
+    pGrad.addColorStop(1.0, 'rgba(0,0,0,0.0)');
+    pCtx.fillStyle = pGrad;
+    pCtx.fillRect(0, 0, 64, 64);
+    this.pedShadowTex = new THREE.CanvasTexture(pCanvas);
+    this.pedShadowTex.wrapS = THREE.ClampToEdgeWrapping;
+    this.pedShadowTex.wrapT = THREE.ClampToEdgeWrapping;
+    this.pedShadowTex.encoding = THREE.LinearEncoding;
+
+    // 3. RoughnessMap + NormalMap lineares subtis para pintura automóvel (micro-verniz, desgaste e pó rodoviário)
+    const rCanvas = document.createElement('canvas');
+    rCanvas.width = 128;
+    rCanvas.height = 128;
+    const rCtx = rCanvas.getContext('2d');
+    rCtx.fillStyle = 'rgb(196,196,196)';
+    rCtx.fillRect(0, 0, 128, 128);
+    for (let i = 0; i < 64; i++) {
+      const v = i % 2 === 0 ? 168 + (i % 24) : 216 + (i % 28);
+      rCtx.fillStyle = `rgba(${v},${v},${v},0.35)`;
+      rCtx.fillRect((i * 29) % 128, (i * 47) % 128, 16 + (i % 18), 14 + (i % 14));
+    }
+    // Faixa inferior mais fosca simulando pó/salpicos rodoviários nas embaladeiras
+    const dustBand = rCtx.createLinearGradient(0, 92, 0, 128);
+    dustBand.addColorStop(0, 'rgba(246,246,246,0.0)');
+    dustBand.addColorStop(1, 'rgba(246,246,246,0.58)');
+    rCtx.fillStyle = dustBand;
+    rCtx.fillRect(0, 92, 128, 36);
+    this.vehiclePaintRoughTex = new THREE.CanvasTexture(rCanvas);
+    this.vehiclePaintRoughTex.wrapS = THREE.RepeatWrapping;
+    this.vehiclePaintRoughTex.wrapT = THREE.RepeatWrapping;
+    this.vehiclePaintRoughTex.encoding = THREE.LinearEncoding;
+
+    const nCanvas = document.createElement('canvas');
+    nCanvas.width = 128;
+    nCanvas.height = 128;
+    const nCtx = nCanvas.getContext('2d');
+    nCtx.fillStyle = '#808080';
+    nCtx.fillRect(0, 0, 128, 128);
+    for (let i = 0; i < 1600; i++) {
+      const v = 112 + ((i * 37) % 34);
+      nCtx.fillStyle = `rgb(${v},${v},${v})`;
+      nCtx.fillRect((i * 19) % 128, (i * 53) % 128, 2, 2);
+    }
+    const src = nCtx.getImageData(0, 0, 128, 128).data;
+    const out = nCtx.createImageData(128, 128);
+    const dst = out.data;
+    const sampleH = (x, y) => src[((((y + 128) & 127) * 128) + ((x + 128) & 127)) * 4] / 255;
+    for (let y = 0; y < 128; y++) {
+      for (let x = 0; x < 128; x++) {
+        const dX = sampleH(x + 1, y) - sampleH(x - 1, y);
+        const dY = sampleH(x, y + 1) - sampleH(x, y - 1);
+        const nx = -dX * 1.1;
+        const ny = dY * 1.1;
+        const inv = 1.0 / Math.hypot(nx, ny, 1.0);
+        const idx = (y * 128 + x) * 4;
+        dst[idx] = Math.round((nx * inv * 0.5 + 0.5) * 255);
+        dst[idx + 1] = Math.round((ny * inv * 0.5 + 0.5) * 255);
+        dst[idx + 2] = Math.round((1.0 * inv * 0.5 + 0.5) * 255);
+        dst[idx + 3] = 255;
+      }
+    }
+    nCtx.putImageData(out, 0, 0);
+    this.vehiclePaintNormalTex = new THREE.CanvasTexture(nCanvas);
+    this.vehiclePaintNormalTex.wrapS = THREE.RepeatWrapping;
+    this.vehiclePaintNormalTex.wrapT = THREE.RepeatWrapping;
+    this.vehiclePaintNormalTex.encoding = THREE.LinearEncoding;
+
+    this.vehicleShadowGeo = new THREE.PlaneGeometry(1, 1);
+    this.vehicleShadowGeo.rotateX(-Math.PI / 2);
+    this.pedShadowGeo = new THREE.PlaneGeometry(1, 1);
+    this.pedShadowGeo.rotateX(-Math.PI / 2);
+
+    this.npcShadowMat = new THREE.MeshBasicMaterial({
+      map: this.pedShadowTex,
+      color: 0x05070c,
+      transparent: true,
+      opacity: 0.38,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -4,
+      polygonOffsetUnits: -4
+    });
   }
 
   createHumanoidMesh(shirtColor, pantsColor, skinColor = 0x5c3a24, options = {}) {
@@ -68,9 +201,21 @@ export class EntityManager {
     const scale = options.scale || 1.0;
 
     const skinMat = new THREE.MeshStandardMaterial({ color: skinColor, roughness: 0.85 });
-    const shirtMat = new THREE.MeshStandardMaterial({ color: shirtColor, roughness: 0.82 });
-    const pantsMat = new THREE.MeshStandardMaterial({ color: pantsColor, roughness: 0.88 });
-    const shoeMat = new THREE.MeshStandardMaterial({ color: options.shoeColor || 0xeaeaea, roughness: 0.7 });
+    const shirtMat = new THREE.MeshStandardMaterial({
+      color: shirtColor,
+      roughnessMap: this.vehiclePaintRoughTex,
+      roughness: 0.92
+    });
+    const pantsMat = new THREE.MeshStandardMaterial({
+      color: pantsColor,
+      roughnessMap: this.vehiclePaintRoughTex,
+      roughness: 0.96
+    });
+    const shoeMat = new THREE.MeshStandardMaterial({
+      color: options.shoeColor || 0xeaeaea,
+      roughnessMap: this.vehiclePaintRoughTex,
+      roughness: 0.78
+    });
     const hairMat = new THREE.MeshStandardMaterial({ color: 0x161414, roughness: 0.9 });
 
     // Tronco
@@ -199,11 +344,29 @@ export class EntityManager {
     const { group, parts } = this.createHumanoidMesh(0xf2f2f2, 0x2b4b7c, 0x623c24, { hasGun: true });
     group.rotation.order = 'YXZ';
     group.position.set(start.x, 0, start.z);
+
+    const contactShadowMat = new THREE.MeshBasicMaterial({
+      map: this.pedShadowTex,
+      color: 0x05070c,
+      transparent: true,
+      opacity: 0.44,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -4,
+      polygonOffsetUnits: -4
+    });
+    const contactShadow = new THREE.Mesh(this.pedShadowGeo, contactShadowMat);
+    contactShadow.scale.set(1.35, 1, 1.35);
+    contactShadow.position.y = 0.024;
+    group.add(contactShadow);
+
     this.scene.add(group);
 
     return {
       mesh: group,
       parts,
+      contactShadow,
+      contactShadowMat,
       x: start.x,
       y: 0,
       z: start.z,
@@ -263,19 +426,32 @@ export class EntityManager {
     group.add(chassisGroup);
 
     if (spec.isBike) {
-      bodyMat = new THREE.MeshStandardMaterial({ color: spec.color, metalness: 0.5, roughness: 0.35 });
+      bodyMat = new THREE.MeshStandardMaterial({
+        color: spec.color,
+        metalness: 0.52,
+        roughness: 0.42,
+        roughnessMap: this.vehiclePaintRoughTex,
+        normalMap: this.vehiclePaintNormalTex,
+        normalScale: new THREE.Vector2(0.06, 0.06),
+        envMapIntensity: 1.1
+      });
       const frame = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.14, 1.35), bodyMat);
       frame.position.y = 0.66;
       chassisGroup.add(frame);
-      const handle = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.09, 0.09), new THREE.MeshStandardMaterial({ color: 0xd8dce3, metalness: 0.7 }));
+      const handle = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.09, 0.09), new THREE.MeshStandardMaterial({ color: 0xd8dce3, metalness: 0.78, roughness: 0.24, envMapIntensity: 1.2 }));
       handle.position.set(0, 1.02, -0.5);
       chassisGroup.add(handle);
-      const fork = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.72, 6), new THREE.MeshStandardMaterial({ color: 0xd8dce3, metalness: 0.7 }));
+      const fork = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.72, 6), new THREE.MeshStandardMaterial({ color: 0xd8dce3, metalness: 0.78, roughness: 0.24, envMapIntensity: 1.2 }));
       fork.position.set(0, 0.68, -0.56);
       chassisGroup.add(fork);
 
       const wheelGeo = new THREE.TorusGeometry(0.32, 0.06, 6, 16);
-      const wheelMat = new THREE.MeshStandardMaterial({ color: 0x18181c, roughness: 0.85 });
+      const wheelMat = new THREE.MeshStandardMaterial({
+        color: 0x18181c,
+        roughness: 0.88,
+        normalMap: this.vehiclePaintNormalTex,
+        normalScale: new THREE.Vector2(0.16, 0.16)
+      });
       for (const wz of [-0.64, 0.64]) {
         const pivot = new THREE.Group();
         pivot.position.set(0, 0.34, wz);
@@ -289,8 +465,12 @@ export class EntityManager {
     } else {
       bodyMat = new THREE.MeshStandardMaterial({
         color: extra.color || spec.color,
-        roughness: 0.28,
-        metalness: 0.45
+        roughness: 0.34,
+        roughnessMap: this.vehiclePaintRoughTex,
+        normalMap: this.vehiclePaintNormalTex,
+        normalScale: new THREE.Vector2(0.07, 0.07),
+        metalness: 0.48,
+        envMapIntensity: 1.2
       });
 
       const lowerH = spec.isAmbulance ? spec.h * 0.42 : spec.h * 0.54;
@@ -304,14 +484,21 @@ export class EntityManager {
         // Caixa traseira da ambulância com faixas vermelhas
         const box = new THREE.Mesh(
           new THREE.BoxGeometry(spec.w, 1.45, spec.d * 0.66),
-          new THREE.MeshStandardMaterial({ color: 0xf4f6fa, roughness: 0.35 })
+          new THREE.MeshStandardMaterial({
+            color: 0xf4f6fa,
+            roughness: 0.42,
+            roughnessMap: this.vehiclePaintRoughTex,
+            normalMap: this.vehiclePaintNormalTex,
+            normalScale: new THREE.Vector2(0.06, 0.06),
+            envMapIntensity: 0.95
+          })
         );
         box.position.set(0, 1.55, 0.78);
         box.castShadow = true;
         chassisGroup.add(box);
         const stripe = new THREE.Mesh(
           new THREE.BoxGeometry(spec.w + 0.04, 0.26, spec.d * 0.66),
-          new THREE.MeshStandardMaterial({ color: 0xd62828 })
+          new THREE.MeshStandardMaterial({ color: 0xd62828, roughness: 0.38, metalness: 0.15 })
         );
         stripe.position.set(0, 1.35, 0.78);
         chassisGroup.add(stripe);
@@ -321,7 +508,7 @@ export class EntityManager {
       } else if (spec.isLowrider) {
         const interior = new THREE.Mesh(
           new THREE.BoxGeometry(spec.w * 0.82, 0.35, spec.d * 0.46),
-          new THREE.MeshStandardMaterial({ color: 0xdec59b, roughness: 0.8 })
+          new THREE.MeshStandardMaterial({ color: 0xdec59b, roughness: 0.82 })
         );
         interior.position.set(0, 0.96, 0.12);
         chassisGroup.add(interior);
@@ -329,7 +516,15 @@ export class EntityManager {
         const cabinColor = spec.isPolice ? 0xf2f4f8 : spec.isLisbonTaxi ? 0x1d7a46 : (extra.color || spec.color);
         const cabin = new THREE.Mesh(
           new THREE.BoxGeometry(spec.w * 0.84, spec.h * 0.48, spec.d * (spec.isSports ? 0.42 : 0.5)),
-          new THREE.MeshStandardMaterial({ color: cabinColor, roughness: 0.28, metalness: 0.42 })
+          new THREE.MeshStandardMaterial({
+            color: cabinColor,
+            roughness: 0.34,
+            roughnessMap: this.vehiclePaintRoughTex,
+            normalMap: this.vehiclePaintNormalTex,
+            normalScale: new THREE.Vector2(0.07, 0.07),
+            metalness: 0.45,
+            envMapIntensity: 1.2
+          })
         );
         cabin.position.set(0, 0.35 + lowerH + spec.h * 0.22, spec.isSports ? 0.22 : 0.14);
         cabin.castShadow = true;
@@ -340,7 +535,7 @@ export class EntityManager {
       if (spec.isSports) {
         const wing = new THREE.Mesh(
           new THREE.BoxGeometry(spec.w * 0.94, 0.1, 0.38),
-          new THREE.MeshStandardMaterial({ color: 0x16171c, metalness: 0.6 })
+          new THREE.MeshStandardMaterial({ color: 0x16171c, metalness: 0.6, roughness: 0.32 })
         );
         wing.position.set(0, 1.18, spec.d * 0.44);
         chassisGroup.add(wing);
@@ -353,15 +548,25 @@ export class EntityManager {
         chassisGroup.add(stripe);
       }
 
-      // Para-brisas
-      const glassMat = new THREE.MeshStandardMaterial({ color: 0x152230, roughness: 0.12, metalness: 0.8 });
+      // Para-brisas com reflexo IBL realista
+      const glassMat = new THREE.MeshStandardMaterial({
+        color: 0x152230,
+        roughness: 0.08,
+        metalness: 0.85,
+        envMapIntensity: 1.45
+      });
       const windshield = new THREE.Mesh(new THREE.BoxGeometry(spec.w * 0.78, 0.46, 0.08), glassMat);
       windshield.position.set(0, 0.35 + lowerH + 0.2, -spec.d * 0.14);
       windshield.rotation.x = -0.38;
       chassisGroup.add(windshield);
 
       // Para-choques cromados
-      const chromeMat = new THREE.MeshStandardMaterial({ color: 0xd0d6de, metalness: 0.8, roughness: 0.25 });
+      const chromeMat = new THREE.MeshStandardMaterial({
+        color: 0xd0d6de,
+        metalness: 0.86,
+        roughness: 0.2,
+        envMapIntensity: 1.35
+      });
       const fb = new THREE.Mesh(new THREE.BoxGeometry(spec.w + 0.08, 0.19, 0.18), chromeMat);
       fb.position.set(0, 0.38, -spec.d * 0.5);
       const rb = new THREE.Mesh(new THREE.BoxGeometry(spec.w + 0.08, 0.19, 0.18), chromeMat);
@@ -401,7 +606,14 @@ export class EntityManager {
         if (spec.isPolice) {
           const whiteDoor = new THREE.Mesh(
             new THREE.BoxGeometry(spec.w + 0.03, lowerH * 0.95, spec.d * 0.42),
-            new THREE.MeshStandardMaterial({ color: 0xf4f6f9, roughness: 0.35 })
+            new THREE.MeshStandardMaterial({
+              color: 0xf4f6f9,
+              roughness: 0.38,
+              roughnessMap: this.vehiclePaintRoughTex,
+              normalMap: this.vehiclePaintNormalTex,
+              normalScale: new THREE.Vector2(0.06, 0.06),
+              envMapIntensity: 1.05
+            })
           );
           whiteDoor.position.set(0, 0.35 + lowerH / 2, 0.06);
           chassisGroup.add(whiteDoor);
@@ -422,9 +634,14 @@ export class EntityManager {
 
       // 4 Rodas (dianteiras com pivô de direção!)
       const wheelGeo = new THREE.CylinderGeometry(0.39, 0.39, 0.28, 14);
-      const wheelMat = new THREE.MeshStandardMaterial({ color: 0x16161a, roughness: 0.9 });
+      const wheelMat = new THREE.MeshStandardMaterial({
+        color: 0x16161a,
+        roughness: 0.9,
+        normalMap: this.vehiclePaintNormalTex,
+        normalScale: new THREE.Vector2(0.18, 0.18)
+      });
       const rimGeo = new THREE.CylinderGeometry(0.22, 0.22, 0.3, 10);
-      const rimMat = new THREE.MeshStandardMaterial({ color: 0xd4dae3, metalness: 0.85, roughness: 0.2 });
+      const rimMat = new THREE.MeshStandardMaterial({ color: 0xd4dae3, metalness: 0.88, roughness: 0.18, envMapIntensity: 1.3 });
       const wx = spec.w * 0.49;
       const wz = spec.d * 0.32;
       for (const [px, pz, isFront] of [
@@ -445,6 +662,24 @@ export class EntityManager {
       }
     }
 
+    // Soft Contact Shadow dinâmica filha de group (limpeza automática ao remover o veículo da cena!)
+    const shadowBaseW = spec.isBike ? 0.95 : spec.w * 1.36;
+    const shadowBaseD = spec.isBike ? 2.15 : spec.d * 1.22;
+    const contactShadowMat = new THREE.MeshBasicMaterial({
+      map: this.vehicleShadowTex,
+      color: 0x05070c,
+      transparent: true,
+      opacity: 0.48,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -4,
+      polygonOffsetUnits: -4
+    });
+    const contactShadow = new THREE.Mesh(this.vehicleShadowGeo, contactShadowMat);
+    contactShadow.scale.set(shadowBaseW, 1, shadowBaseD);
+    contactShadow.position.y = 0.028;
+    group.add(contactShadow);
+
     const gInfo = this.world.getGroundHeight(x, z, 0);
     group.position.set(x, gInfo.y, z);
     group.rotation.y = yaw;
@@ -456,6 +691,10 @@ export class EntityManager {
       spec,
       mesh: group,
       chassisGroup,
+      contactShadow,
+      contactShadowMat,
+      shadowBaseW,
+      shadowBaseD,
       bodyMat,
       tailMat,
       sirenBar,
@@ -596,6 +835,11 @@ export class EntityManager {
       hasGun,
       scale
     });
+    const contactShadow = new THREE.Mesh(this.pedShadowGeo, this.npcShadowMat);
+    contactShadow.scale.set(1.28, 1, 1.28);
+    contactShadow.position.y = 0.024;
+    group.add(contactShadow);
+
     group.position.set(sx, sy, sz);
     this.scene.add(group);
 
@@ -607,6 +851,7 @@ export class EntityManager {
       faction,
       mesh: group,
       parts,
+      contactShadow,
       x: sx,
       y: sy,
       z: sz,
@@ -912,6 +1157,7 @@ export class EntityManager {
       p.jetpackActive = false;
       this.updatePlayerJetpackMesh();
       p.mesh.visible = false;
+      if (p.contactShadow) p.contactShadow.visible = false;
 
       // Manos da Grove recrutados entram no carro (se não for BMX)!
       if (!best.spec.isBike) {
@@ -1236,7 +1482,12 @@ export class EntityManager {
     v.vx = 0;
     v.vz = 0;
     v.vy = 5.5;
-    if (v.bodyMat) v.bodyMat.color.setHex(0x1b1b1e);
+    if (v.bodyMat) {
+      v.bodyMat.color.setHex(0x1b1b1e);
+      v.bodyMat.roughness = 0.92;
+      v.bodyMat.metalness = 0.14;
+      v.bodyMat.envMapIntensity = 0.25;
+    }
     if (this.player.vehicle === v) {
       this.exitVehicle();
       this.damagePlayer(45);
@@ -1679,6 +1930,20 @@ export class EntityManager {
     p.mesh.position.set(p.x, p.y, p.z);
     p.mesh.rotation.set(0, p.yaw, 0);
 
+    if (p.contactShadow) {
+      const airH = Math.max(0, p.y - gInfo.y);
+      const submerged = waterY !== null && gInfo.y < waterY - 0.15;
+      if (submerged || airH > 6.5) {
+        p.contactShadow.visible = false;
+      } else {
+        p.contactShadow.visible = true;
+        p.contactShadow.position.y = (gInfo.y - p.y) + 0.024;
+        const spread = 1.35 * (1 + Math.min(0.45, airH * 0.09));
+        p.contactShadow.scale.set(spread, 1, spread);
+        p.contactShadowMat.opacity = (0.44 - this.world.nightFactor * 0.14) * Math.exp(-airH * 0.55);
+      }
+    }
+
     // Pastelaria do Rossio restaura 100% de vida por $25
     const cb = this.world.cluckinBellPos;
     if (this.cluckCooldown <= 0 && Math.hypot(p.x - cb.x, p.z - cb.z) < cb.radius && p.health < p.maxHealth && p.money >= 25) {
@@ -1708,6 +1973,7 @@ export class EntityManager {
 
   updateSwimming(dt, input, cameraYaw, waterY, gInfo) {
     const p = this.player;
+    if (p.contactShadow) p.contactShadow.visible = false;
 
     // 1. Saída suave para terra firme (praia ou rampas dos cais)
     if (waterY === null || (waterY - gInfo.y) < 0.78) {
@@ -2268,6 +2534,27 @@ export class EntityManager {
 
   updateVehicles(dt) {
     const nightCones = this.world.nightFactor > 0.25;
+    const baseCarShadowAlpha = 0.52 - this.world.nightFactor * 0.16;
+    if (this.npcShadowMat) {
+      this.npcShadowMat.opacity = 0.38 - this.world.nightFactor * 0.12;
+    }
+
+    const updateVehicleContactShadow = (v) => {
+      if (!v.contactShadow) return;
+      const gShadow = this.world.getGroundHeight(v.x, v.z, v.y);
+      const waterY = this.world.getWaterLevel(v.x, v.z);
+      const airH = Math.max(0, v.y - gShadow.y);
+      const submerged = waterY !== null && gShadow.y < waterY - 0.3 && v.y < waterY + 0.5;
+      if (submerged || airH > 7.5) {
+        v.contactShadow.visible = false;
+        return;
+      }
+      v.contactShadow.visible = true;
+      v.contactShadow.position.y = (gShadow.y - v.y) + 0.028;
+      const spread = 1 + Math.min(0.45, airH * 0.085);
+      v.contactShadow.scale.set(v.shadowBaseW * spread, 1, v.shadowBaseD * spread);
+      v.contactShadowMat.opacity = baseCarShadowAlpha * Math.exp(-airH * 0.55);
+    };
 
     for (const v of this.vehicles) {
       if (v.honkCooldown > 0) v.honkCooldown -= dt;
@@ -2284,6 +2571,7 @@ export class EntityManager {
           v.y = Math.max(gInfo.y, v.y + v.vy * dt);
           v.mesh.position.set(v.x, v.y, v.z);
         }
+        updateVehicleContactShadow(v);
         continue;
       }
 
@@ -2378,6 +2666,7 @@ export class EntityManager {
 
       v.mesh.position.set(v.x, v.y, v.z);
       v.mesh.rotation.y = v.yaw;
+      updateVehicleContactShadow(v);
     }
   }
 
@@ -2519,6 +2808,7 @@ export class EntityManager {
       if (npc.speechTimer > 0) npc.speechTimer -= dt;
 
       if (npc.dead) {
+        if (npc.contactShadow) npc.contactShadow.visible = false;
         // Física de queda / voo (knockback + cambalhota)
         npc.deadTimer += dt;
         const gInfo = this.world.getGroundHeight(npc.x, npc.z, npc.y);
@@ -2772,6 +3062,9 @@ export class EntityManager {
       npc.parts.rightArm.rotation.x = target ? -Math.PI * 0.45 : -swing * 0.6;
       npc.mesh.position.set(npc.x, npc.y, npc.z);
       npc.mesh.rotation.y = npc.yaw;
+      if (npc.contactShadow) {
+        npc.contactShadow.visible = Math.hypot(npc.x - p.x, npc.z - p.z) < 58;
+      }
     }
 
     if (p.wantedLevel > 0 && !p.vehicle && closestCopDist < 2.3) {
