@@ -3071,8 +3071,80 @@ export class World {
         }
       }
 
+      const localEdges = [];
       const nodeOutMap = new Map();
-      for (const n of graph.nodes) nodeOutMap.set(n.id, []);
+      const ensureNode = (n) => {
+        if (!nodeOutMap.has(n)) nodeOutMap.set(n, []);
+      };
+      for (const n of graph.nodes) ensureNode(n);
+
+      // Anel circulatório anti-horário da Rotunda do Marquês de Pombal (mantém carros no asfalto [15m..34m])
+      const marquesNode = baseY === 0 ? graph.nodes.find((n) => Math.hypot(n.x, n.z + 242) < 4.0) : null;
+      let ringNodes = null;
+      if (marquesNode) {
+        const RING_N = 16;
+        const RING_R = 21.0;
+        ringNodes = [];
+        for (let k = 0; k < RING_N; k++) {
+          const ang = -(k / RING_N) * Math.PI * 2;
+          const rn = {
+            id: 10000 + k,
+            x: Math.cos(ang) * RING_R,
+            z: -242 + Math.sin(ang) * RING_R,
+            adj: [],
+            isRoundaboutNode: true
+          };
+          ringNodes.push(rn);
+          ensureNode(rn);
+        }
+        for (let k = 0; k < RING_N; k++) {
+          const u = ringNodes[k];
+          const v = ringNodes[(k + 1) % RING_N];
+          const dx = v.x - u.x;
+          const dz = v.z - u.z;
+          const len = Math.hypot(dx, dz);
+          const ux = dx / len;
+          const uz = dz / len;
+          const rnx = -uz;
+          const rnz = ux;
+          const rEdge = {
+            id: this.trafficNetwork.directedEdges.length,
+            rawEdgeId: -100 - k,
+            uNode: u,
+            vNode: v,
+            ux,
+            uz,
+            rnx,
+            rnz,
+            len,
+            yaw: Math.atan2(-ux, -uz),
+            y: baseY,
+            tier: 'avenue',
+            lanes: [1.5, 4.7],
+            hasSignal: false,
+            signalAxis: Math.abs(dz) >= Math.abs(dx) ? 'ns' : 'ew',
+            isRoundabout: true,
+            isDeadEnd: false,
+            nextEdges: []
+          };
+          this.trafficNetwork.directedEdges.push(rEdge);
+          localEdges.push(rEdge);
+          nodeOutMap.get(u).push(rEdge);
+        }
+      }
+
+      const pickRingNode = (tx, tz) => {
+        let best = ringNodes[0];
+        let bestD = Infinity;
+        for (const rn of ringNodes) {
+          const d = Math.hypot(rn.x - tx, rn.z - tz);
+          if (d < bestD) {
+            bestD = d;
+            best = rn;
+          }
+        }
+        return best;
+      };
 
       for (const e of graph.edges) {
         if (e.name === 'Rua Augusta') continue;
@@ -3080,22 +3152,47 @@ export class World {
           [e.u, e.v],
           [e.v, e.u]
         ];
-        for (const [fromN, toN] of pairs) {
+        for (const [rawFrom, rawTo] of pairs) {
+          const rawDx = rawTo.x - rawFrom.x;
+          const rawDz = rawTo.z - rawFrom.z;
+          const rawLen = Math.hypot(rawDx, rawDz);
+          if (rawLen < 0.5) continue;
+          const rux = rawDx / rawLen;
+          const ruz = rawDz / rawLen;
+          const rrnx = -ruz;
+          const rrnz = rux;
+
+          let fromN = rawFrom;
+          let toN = rawTo;
+          if (marquesNode && rawTo === marquesNode && rawLen > 25) {
+            toN = pickRingNode(-rux * 23.5 + rrnx * 3.0, -242 - ruz * 23.5 + rrnz * 3.0);
+          }
+          if (marquesNode && rawFrom === marquesNode && rawLen > 25) {
+            fromN = pickRingNode(rux * 23.5 + rrnx * 3.0, -242 + ruz * 23.5 + rrnz * 3.0);
+          }
+          ensureNode(fromN);
+          ensureNode(toN);
+
           const dx = toN.x - fromN.x;
           const dz = toN.z - fromN.z;
           const len = Math.hypot(dx, dz);
-          if (len < 6) continue;
+          if (len < 0.5) continue;
           const ux = dx / len;
           const uz = dz / len;
           const rnx = -uz;
           const rnz = ux;
           const lanes = e.tier === 'avenue' ? [3.2, 6.4] : [3.1];
           const yaw = Math.atan2(-ux, -uz);
-          const hasSignal = baseY === 0 && toN.adj.length >= 4 && Math.hypot(toN.x, toN.z + 242) > 35;
+          const hasSignal =
+            baseY === 0 &&
+            !toN.isRoundaboutNode &&
+            (toN.adj ? toN.adj.length >= 4 : false) &&
+            Math.hypot(toN.x, toN.z + 242) > 35;
           const signalAxis = Math.abs(dz) >= Math.abs(dx) ? 'ns' : 'ew';
 
           const dEdge = {
             id: this.trafficNetwork.directedEdges.length,
+            rawEdgeId: e.id,
             uNode: fromN,
             vNode: toN,
             ux,
@@ -3109,17 +3206,41 @@ export class World {
             lanes,
             hasSignal,
             signalAxis,
+            isRoundabout: false,
+            isDeadEnd: false,
             nextEdges: []
           };
           this.trafficNetwork.directedEdges.push(dEdge);
-          nodeOutMap.get(fromN.id).push(dEdge);
+          localEdges.push(dEdge);
+          nodeOutMap.get(fromN).push(dEdge);
         }
       }
 
-      for (const de of this.trafficNetwork.directedEdges) {
-        const outs = nodeOutMap.get(de.vNode.id) || [];
-        de.nextEdges = outs.filter((cand) => cand.vNode !== de.uNode);
-        if (de.nextEdges.length === 0) de.nextEdges = outs;
+      // Marca iterativamente vias sem saída dentro deste grafo para evitar inversões de marcha
+      let changedDead = true;
+      while (changedDead) {
+        changedDead = false;
+        for (const de of localEdges) {
+          if (de.isDeadEnd) continue;
+          const liveOuts = (nodeOutMap.get(de.vNode) || []).filter(
+            (c) => c.rawEdgeId !== de.rawEdgeId && c.vNode !== de.uNode && !c.isDeadEnd
+          );
+          if (liveOuts.length === 0) {
+            de.isDeadEnd = true;
+            changedDead = true;
+          }
+        }
+      }
+
+      // Ligações nextEdges apenas para localEdges (evita sobrescrever Lisboa com nós da Margem Sul!)
+      for (const de of localEdges) {
+        const outs = nodeOutMap.get(de.vNode) || [];
+        let cands = outs.filter((cand) => cand.rawEdgeId !== de.rawEdgeId && cand.vNode !== de.uNode);
+        const liveCands = cands.filter((cand) => !cand.isDeadEnd);
+        if (liveCands.length > 0) cands = liveCands;
+        const smoothCands = cands.filter((cand) => de.ux * cand.ux + de.uz * cand.uz >= -0.35);
+        if (smoothCands.length > 0) cands = smoothCands;
+        de.nextEdges = cands.length > 0 ? cands : outs;
       }
     };
 
@@ -5850,7 +5971,7 @@ export class World {
   pickTrafficSpawn(nearX, nearZ, nearY = 0) {
     const targetY = nearZ >= 580 || nearY >= 6 ? 10 : 0;
     const pool = this.trafficNetwork.directedEdges.filter((de) => {
-      if (Math.abs(de.y - targetY) > 3 || de.len < 22) return false;
+      if (de.isDeadEnd || Math.abs(de.y - targetY) > 3 || de.len < 22) return false;
       const mx = (de.uNode.x + de.vNode.x) * 0.5;
       const mz = (de.uNode.z + de.vNode.z) * 0.5;
       const d = Math.hypot(mx - nearX, mz - nearZ);
@@ -5878,28 +5999,47 @@ export class World {
       const dot = curEdge.ux * ne.ux + curEdge.uz * ne.uz;
       weighted.push(ne);
       if (dot > 0.65) weighted.push(ne, ne, ne);
-      else if (ne.tier === 'avenue') weighted.push(ne);
+      else if (dot >= -0.05 && ne.tier === 'avenue') weighted.push(ne);
+      if (curEdge.isRoundabout && !ne.isRoundabout) weighted.push(ne);
     }
     const nextEdge = weighted[Math.floor(Math.random() * weighted.length)];
-    const laneOffset =
-      nextEdge.lanes.length > 1 && prevLaneOffset > 4.5
-        ? nextEdge.lanes[1]
-        : nextEdge.lanes[Math.floor(Math.random() * nextEdge.lanes.length)];
+    let laneOffset = nextEdge.lanes[0];
+    if (nextEdge.lanes.length > 1) {
+      const wasOuter = prevLaneOffset > 4.5;
+      laneOffset = wasOuter ? nextEdge.lanes[1] : nextEdge.lanes[0];
+    }
     return { edge: nextEdge, laneOffset };
   }
 
-  findNearestTrafficEdge(x, z, y = 0) {
+  findNearestTrafficEdge(x, z, y = 0, yaw = null) {
+    const fx = yaw !== null ? -Math.sin(yaw) : 0;
+    const fz = yaw !== null ? -Math.cos(yaw) : 0;
     let best = null;
-    let bestDist = Infinity;
+    let bestScore = Infinity;
+    let fallback = null;
+    let fallbackScore = Infinity;
+
     for (const de of this.trafficNetwork.directedEdges) {
       if (Math.abs(de.y - y) > 5) continue;
-      const d = distToSeg2D(x, z, de.uNode.x, de.uNode.z, de.vNode.x, de.vNode.z);
-      if (d < bestDist) {
-        bestDist = d;
+      const lane0 = de.lanes[0] ?? 3.1;
+      const ax = de.uNode.x + de.rnx * lane0;
+      const az = de.uNode.z + de.rnz * lane0;
+      const bx = de.vNode.x + de.rnx * lane0;
+      const bz = de.vNode.z + de.rnz * lane0;
+      let score = distToSeg2D(x, z, ax, az, bx, bz);
+      if (yaw !== null) {
+        score += (1 - (fx * de.ux + fz * de.uz)) * 7.0;
+      }
+      if (!de.isDeadEnd && score < bestScore) {
+        bestScore = score;
         best = de;
       }
+      if (score < fallbackScore) {
+        fallbackScore = score;
+        fallback = de;
+      }
     }
-    return best;
+    return best || fallback;
   }
 
   isInsideCollider(x, z, radius = 0.55, y = 0) {
