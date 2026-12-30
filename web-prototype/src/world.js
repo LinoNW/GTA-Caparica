@@ -399,14 +399,28 @@ export class World {
     inst.registerBucket(
       'parapet',
       this.unitBox,
-      new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.78, metalness: 0.12 }),
+      new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        normalMap: this.textures.concreteDetailNormal,
+        normalScale: new THREE.Vector2(0.32, 0.32),
+        roughnessMap: this.textures.concreteDetailRough,
+        roughness: 0.9,
+        metalness: 0.08
+      }),
       false,
       true
     );
     inst.registerBucket(
       'acBody',
       this.unitBox,
-      new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.52, metalness: 0.45 }),
+      new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        normalMap: this.textures.concreteDetailNormal,
+        normalScale: new THREE.Vector2(0.18, 0.18),
+        roughnessMap: this.textures.concreteDetailRough,
+        roughness: 0.62,
+        metalness: 0.45
+      }),
       true,
       true
     );
@@ -427,14 +441,26 @@ export class World {
     inst.registerBucket(
       'alleyProp',
       this.unitBox,
-      new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.75, metalness: 0.2 }),
+      new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        normalMap: this.textures.concreteDetailNormal,
+        normalScale: new THREE.Vector2(0.28, 0.28),
+        roughnessMap: this.textures.concreteDetailRough,
+        roughness: 0.84,
+        metalness: 0.22
+      }),
       true,
       true
     );
     inst.registerBucket(
       'treeTrunk',
       new THREE.CylinderGeometry(0.24, 0.36, 1, 6),
-      new THREE.MeshStandardMaterial({ color: 0x593e28, roughness: 0.95 }),
+      new THREE.MeshStandardMaterial({
+        color: 0x593e28,
+        normalMap: this.textures.woodNormal,
+        normalScale: new THREE.Vector2(0.45, 0.45),
+        roughness: 0.95
+      }),
       true,
       false
     );
@@ -443,9 +469,10 @@ export class World {
       new THREE.IcosahedronGeometry(1, 1),
       new THREE.MeshStandardMaterial({
         color: 0xffffff,
-        bumpMap: this.textures.grassBump,
-        bumpScale: 0.08,
-        roughness: 0.86
+        normalMap: this.textures.grassNormal,
+        normalScale: new THREE.Vector2(0.48, 0.48),
+        roughnessMap: this.textures.grassRough,
+        roughness: 0.9
       }),
       true,
       true
@@ -453,14 +480,24 @@ export class World {
     inst.registerBucket(
       'palmTrunk',
       new THREE.CylinderGeometry(0.16, 0.28, 1, 7),
-      new THREE.MeshStandardMaterial({ color: 0x735438, roughness: 0.92 }),
+      new THREE.MeshStandardMaterial({
+        color: 0x735438,
+        normalMap: this.textures.woodNormal,
+        normalScale: new THREE.Vector2(0.45, 0.45),
+        roughness: 0.92
+      }),
       true,
       false
     );
     inst.registerBucket(
       'palmFrond',
       new THREE.BoxGeometry(0.42, 0.06, 2.5),
-      new THREE.MeshStandardMaterial({ color: 0x3a782c, roughness: 0.8 }),
+      new THREE.MeshStandardMaterial({
+        color: 0x3a782c,
+        normalMap: this.textures.grassNormal,
+        normalScale: new THREE.Vector2(0.32, 0.32),
+        roughness: 0.82
+      }),
       true,
       true
     );
@@ -474,7 +511,14 @@ export class World {
     inst.registerBucket(
       'urbanProp',
       this.unitBox,
-      new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.62, metalness: 0.32 }),
+      new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        normalMap: this.textures.concreteDetailNormal,
+        normalScale: new THREE.Vector2(0.24, 0.24),
+        roughnessMap: this.textures.concreteDetailRough,
+        roughness: 0.72,
+        metalness: 0.32
+      }),
       true,
       true
     );
@@ -554,60 +598,156 @@ export class World {
       return tex;
     };
 
-    const makeLinearTex = (w, h, drawFn, repeatX = 1, repeatY = 1) => {
+    const makeLinearTex = (w, h, drawFn, repeatX = 1, repeatY = 1, clamp = false, anisotropy = 4) => {
       const c = document.createElement('canvas');
       c.width = w;
       c.height = h;
       const ctx = c.getContext('2d');
       drawFn(ctx, w, h);
       const tex = new THREE.CanvasTexture(c);
-      tex.wrapS = THREE.RepeatWrapping;
-      tex.wrapT = THREE.RepeatWrapping;
+      tex.wrapS = clamp ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
+      tex.wrapT = clamp ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
       tex.repeat.set(repeatX, repeatY);
-      tex.anisotropy = 4;
+      tex.encoding = THREE.LinearEncoding;
+      tex.anisotropy = anisotropy;
       return tex;
     };
 
-    const drawCalcadaBump = (ctx, w, h) => {
-      ctx.fillStyle = '#323232';
+    // Converte qualquer campo de altura procedural num Tangent-Space Normal Map linear via filtro Sobel 3x3 toroidal
+    const makeNormalMapFromHeight = (w, h, drawHeightFn, strength = 2.0, repeatX = 1, repeatY = 1, anisotropy = 4) => {
+      const c = document.createElement('canvas');
+      c.width = w;
+      c.height = h;
+      const ctx = c.getContext('2d');
+      drawHeightFn(ctx, w, h);
+      const src = ctx.getImageData(0, 0, w, h).data;
+      const outImg = ctx.createImageData(w, h);
+      const dst = outImg.data;
+
+      const sampleH = (x, y) => {
+        const wx = ((x % w) + w) % w;
+        const wy = ((y % h) + h) % h;
+        return src[(wy * w + wx) * 4] / 255;
+      };
+
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          const tl = sampleH(x - 1, y - 1);
+          const t = sampleH(x, y - 1);
+          const tr = sampleH(x + 1, y - 1);
+          const l = sampleH(x - 1, y);
+          const r = sampleH(x + 1, y);
+          const bl = sampleH(x - 1, y + 1);
+          const b = sampleH(x, y + 1);
+          const br = sampleH(x + 1, y + 1);
+
+          const dX = (tr + 2 * r + br) - (tl + 2 * l + bl);
+          const dY = (bl + 2 * b + br) - (tl + 2 * t + tr);
+          const nx = -dX * strength;
+          const ny = dY * strength;
+          const nz = 1.0;
+          const invLen = 1.0 / Math.hypot(nx, ny, nz);
+
+          const idx = (y * w + x) * 4;
+          dst[idx] = Math.round((nx * invLen * 0.5 + 0.5) * 255);
+          dst[idx + 1] = Math.round((ny * invLen * 0.5 + 0.5) * 255);
+          dst[idx + 2] = Math.round((nz * invLen * 0.5 + 0.5) * 255);
+          dst[idx + 3] = 255;
+        }
+      }
+      ctx.putImageData(outImg, 0, 0);
+      const tex = new THREE.CanvasTexture(c);
+      tex.wrapS = THREE.RepeatWrapping;
+      tex.wrapT = THREE.RepeatWrapping;
+      tex.repeat.set(repeatX, repeatY);
+      tex.encoding = THREE.LinearEncoding;
+      tex.anisotropy = anisotropy;
+      return tex;
+    };
+
+    const contactShadow = makeLinearTex(128, 128, (ctx, w, h) => {
+      ctx.clearRect(0, 0, w, h);
+      const cx = w * 0.5;
+      const cy = h * 0.5;
+      const r = w * 0.48;
+      const grad = ctx.createRadialGradient(cx, cy, r * 0.08, cx, cy, r);
+      grad.addColorStop(0.0, 'rgba(0, 0, 0, 0.92)');
+      grad.addColorStop(0.38, 'rgba(0, 0, 0, 0.62)');
+      grad.addColorStop(0.72, 'rgba(0, 0, 0, 0.22)');
+      grad.addColorStop(1.0, 'rgba(0, 0, 0, 0.0)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, w, h);
+    }, 1, 1, true, 2);
+
+    const drawCalcadaHeight = (ctx, w, h) => {
+      ctx.fillStyle = '#2c2c2c';
       ctx.fillRect(0, 0, w, h);
       const step = 16;
       for (let y = 0; y < h; y += step) {
         for (let x = 0; x < w; x += step) {
-          const v = 185 + (((x * 13 + y * 29) % 5) * 12);
+          const v = 186 + (((x * 13 + y * 29) % 5) * 12);
+          ctx.fillStyle = `rgb(${v - 28},${v - 28},${v - 28})`;
+          ctx.fillRect(x + 1, y + 1, step - 2, step - 2);
           ctx.fillStyle = `rgb(${v},${v},${v})`;
-          ctx.fillRect(x + 1.5, y + 1.5, step - 3, step - 3);
+          ctx.fillRect(x + 2.5, y + 2.5, step - 5, step - 5);
         }
+      }
+    };
+
+    const drawCalcadaRough = (ctx, w, h) => {
+      // Juntas de argamassa e pó foscas (~240), pedras calcárias ligeiramente polidas pelos passos (~132..165)
+      ctx.fillStyle = 'rgb(242,242,242)';
+      ctx.fillRect(0, 0, w, h);
+      const step = 16;
+      for (let y = 0; y < h; y += step) {
+        for (let x = 0; x < w; x += step) {
+          const wear = 132 + (((x * 19 + y * 37) % 7) * 6);
+          ctx.fillStyle = `rgb(${wear},${wear},${wear})`;
+          ctx.fillRect(x + 2, y + 2, step - 4, step - 4);
+        }
+      }
+      for (let i = 0; i < 42; i++) {
+        const px = (i * 53) % w;
+        const py = (i * 97) % h;
+        const v = i % 2 === 0 ? 226 : 118;
+        ctx.fillStyle = `rgba(${v},${v},${v},0.28)`;
+        ctx.fillRect(px, py, 20 + (i % 18), 16 + (i % 14));
+      }
+    };
+
+    const drawCalcadaAlbedo = (ctx, w, h, darkHex, lightHex, midHex) => {
+      ctx.fillStyle = '#9d9586';
+      ctx.fillRect(0, 0, w, h);
+      const step = 16;
+      for (let y = 0; y < h; y += step) {
+        for (let x = 0; x < w; x += step) {
+          const checker = ((x / step) + (y / step)) % 4 === 0;
+          ctx.fillStyle = checker ? darkHex : ((x + y) % 32 === 0 ? lightHex : midHex);
+          ctx.fillRect(x + 1, y + 1, step - 2, step - 2);
+          if (((x * 7 + y * 13) % 11) === 0) {
+            ctx.fillStyle = 'rgba(154, 138, 114, 0.20)';
+            ctx.fillRect(x + 1, y + 1, step - 2, step - 2);
+          }
+        }
+      }
+      // Pó calcário subtil e manchas de desgaste pedonal
+      for (let i = 0; i < 36; i++) {
+        ctx.fillStyle = i % 2 === 0 ? 'rgba(176, 162, 136, 0.14)' : 'rgba(65, 60, 52, 0.09)';
+        ctx.fillRect((i * 47) % w, (i * 71) % h, 24 + (i % 20), 18 + (i % 16));
       }
     };
 
     const calcada = makeCanvasTex(256, 256, (ctx, w, h) => {
-      ctx.fillStyle = '#c8c3b7';
-      ctx.fillRect(0, 0, w, h);
-      const step = 16;
-      for (let y = 0; y < h; y += step) {
-        for (let x = 0; x < w; x += step) {
-          const checker = ((x / step) + (y / step)) % 4 === 0;
-          ctx.fillStyle = checker ? '#494a52' : ((x + y) % 32 === 0 ? '#dad5ca' : '#bdb8ac');
-          ctx.fillRect(x + 1, y + 1, step - 2, step - 2);
-        }
-      }
+      drawCalcadaAlbedo(ctx, w, h, '#494a52', '#dad5ca', '#bdb8ac');
     }, 68, 68);
-    const calcadaBump = makeLinearTex(256, 256, drawCalcadaBump, 68, 68);
+    const calcadaNormal = makeNormalMapFromHeight(256, 256, drawCalcadaHeight, 2.1, 68, 68);
+    const calcadaRough = makeLinearTex(256, 256, drawCalcadaRough, 68, 68);
 
     const sidewalkCalcada = makeCanvasTex(256, 256, (ctx, w, h) => {
-      ctx.fillStyle = '#c9c4b8';
-      ctx.fillRect(0, 0, w, h);
-      const step = 16;
-      for (let y = 0; y < h; y += step) {
-        for (let x = 0; x < w; x += step) {
-          const checker = ((x / step) + (y / step)) % 4 === 0;
-          ctx.fillStyle = checker ? '#4c4e56' : ((x + y) % 32 === 0 ? '#dcd7cb' : '#bfb9ad');
-          ctx.fillRect(x + 1, y + 1, step - 2, step - 2);
-        }
-      }
+      drawCalcadaAlbedo(ctx, w, h, '#4c4e56', '#dcd7cb', '#bfb9ad');
     }, 1, 1);
-    const sidewalkCalcadaBump = makeLinearTex(256, 256, drawCalcadaBump, 1, 1);
+    const sidewalkCalcadaNormal = makeNormalMapFromHeight(256, 256, drawCalcadaHeight, 2.1, 1, 1);
+    const sidewalkCalcadaRough = makeLinearTex(256, 256, drawCalcadaRough, 1, 1);
 
     const rossioWave = makeCanvasTex(256, 256, (ctx, w, h) => {
       ctx.fillStyle = '#d4d0c5';
@@ -623,9 +763,13 @@ export class World {
         }
         ctx.stroke();
       }
+      for (let i = 0; i < 34; i++) {
+        ctx.fillStyle = i % 2 === 0 ? 'rgba(174, 160, 134, 0.14)' : 'rgba(52, 48, 42, 0.08)';
+        ctx.fillRect((i * 59) % w, (i * 83) % h, 24, 18);
+      }
     }, 1, 1);
-    const rossioWaveBump = makeLinearTex(256, 256, (ctx, w, h) => {
-      drawCalcadaBump(ctx, w, h);
+    const rossioWaveNormal = makeNormalMapFromHeight(256, 256, (ctx, w, h) => {
+      drawCalcadaHeight(ctx, w, h);
       ctx.strokeStyle = 'rgba(220,220,220,0.35)';
       ctx.lineWidth = 10;
       for (let row = -32; row <= h + 32; row += 32) {
@@ -637,49 +781,79 @@ export class World {
         }
         ctx.stroke();
       }
-    }, 1, 1);
+    }, 2.1, 1, 1);
 
-    // Asfalto puro toroidalmente contínuo (seamless) partilhado entre retas, diagonais e cruzamentos!
+    // Asfalto puro toroidalmente contínuo (seamless) com desgaste de pneus, remendos de alcatrão, fissuras e pó mineral!
+    const fillWrappedRectHelper = (ctx, w, h, rx, ry, rw, rh) => {
+      const x0 = ((Math.floor(rx) % w) + w) % w;
+      const y0 = ((Math.floor(ry) % h) + h) % h;
+      for (const ox of [0, -w]) {
+        for (const oy of [0, -h]) {
+          const dx = x0 + ox;
+          const dy = y0 + oy;
+          if (dx + rw > 0 && dx < w && dy + rh > 0 && dy < h) {
+            ctx.fillRect(dx, dy, rw, rh);
+          }
+        }
+      }
+    };
+
     const asphalt = makeCanvasTex(512, 512, (ctx, w, h) => {
       let seed = 48271;
       const rand = () => {
         seed = (seed * 16807) % 2147483647;
         return (seed - 1) / 2147483646;
       };
-      const fillWrappedRect = (rx, ry, rw, rh) => {
-        const x0 = ((Math.floor(rx) % w) + w) % w;
-        const y0 = ((Math.floor(ry) % h) + h) % h;
-        for (const ox of [0, -w]) {
-          for (const oy of [0, -h]) {
-            const dx = x0 + ox;
-            const dy = y0 + oy;
-            if (dx + rw > 0 && dx < w && dy + rh > 0 && dy < h) {
-              ctx.fillRect(dx, dy, rw, rh);
-            }
-          }
-        }
-      };
 
       ctx.fillStyle = '#252830';
       ctx.fillRect(0, 0, w, h);
 
-      for (let i = 0; i < 72; i++) {
-        ctx.fillStyle = i % 2 === 0 ? 'rgba(54, 57, 68, 0.22)' : 'rgba(26, 28, 35, 0.22)';
-        const pw = 18 + Math.floor(rand() * 34);
-        const ph = 18 + Math.floor(rand() * 34);
-        fillWrappedRect(rand() * w, rand() * h, pw, ph);
+      // Remendos subtis de alcatrão e manchas de pó/desgaste
+      for (let i = 0; i < 84; i++) {
+        ctx.fillStyle =
+          i % 4 === 0
+            ? 'rgba(72, 68, 62, 0.16)'
+            : i % 2 === 0
+              ? 'rgba(54, 57, 68, 0.22)'
+              : 'rgba(22, 24, 30, 0.24)';
+        const pw = 18 + Math.floor(rand() * 38);
+        const ph = 18 + Math.floor(rand() * 38);
+        fillWrappedRectHelper(ctx, w, h, rand() * w, rand() * h, pw, ph);
       }
 
-      const tones = ['#31343e', '#1e2027', '#363944', '#22242c'];
-      for (let i = 0; i < 5600; i++) {
-        ctx.fillStyle = tones[i & 3];
+      // Trilhos subtis de desgaste de rodagem (toroidais em X e Y para cruzamentos sem costura)
+      ctx.fillStyle = 'rgba(18, 20, 26, 0.12)';
+      fillWrappedRectHelper(ctx, w, h, 92, 0, 54, h);
+      fillWrappedRectHelper(ctx, w, h, 356, 0, 54, h);
+      ctx.fillStyle = 'rgba(92, 86, 76, 0.08)';
+      fillWrappedRectHelper(ctx, w, h, 224, 0, 62, h);
+
+      const tones = ['#323540', '#1d1f26', '#3a3d48', '#22242c', '#454340'];
+      for (let i = 0; i < 6200; i++) {
+        ctx.fillStyle = tones[i % tones.length];
         const sz = i % 5 === 0 ? 2 : 1.5;
-        fillWrappedRect(rand() * w, rand() * h, sz, sz);
+        fillWrappedRectHelper(ctx, w, h, rand() * w, rand() * h, sz, sz);
+      }
+
+      // Micro-fissuras seladas com betume escuro
+      ctx.strokeStyle = 'rgba(14, 15, 20, 0.42)';
+      ctx.lineWidth = 1.1;
+      for (let c = 0; c < 9; c++) {
+        let cx = rand() * w;
+        let cy = rand() * h;
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        for (let s = 0; s < 5; s++) {
+          cx += (rand() - 0.5) * 34;
+          cy += (rand() - 0.5) * 34;
+          ctx.lineTo(cx, cy);
+        }
+        ctx.stroke();
       }
     }, 1, 1);
     asphalt.anisotropy = 8;
 
-    const asphaltBump = makeLinearTex(512, 512, (ctx, w, h) => {
+    const asphaltNormal = makeNormalMapFromHeight(512, 512, (ctx, w, h) => {
       let seed = 91823;
       const rand = () => {
         seed = (seed * 16807) % 2147483647;
@@ -687,14 +861,14 @@ export class World {
       };
       ctx.fillStyle = '#808080';
       ctx.fillRect(0, 0, w, h);
-      for (let i = 0; i < 7200; i++) {
-        const v = 90 + Math.floor(rand() * 95);
+      for (let i = 0; i < 8200; i++) {
+        const v = 86 + Math.floor(rand() * 104);
         ctx.fillStyle = `rgb(${v},${v},${v})`;
-        ctx.fillRect(Math.floor(rand() * w), Math.floor(rand() * h), 2, 2);
+        fillWrappedRectHelper(ctx, w, h, rand() * w, rand() * h, 2, 2);
       }
-      ctx.strokeStyle = 'rgba(42,42,42,0.45)';
-      ctx.lineWidth = 1.2;
-      for (let c = 0; c < 10; c++) {
+      ctx.strokeStyle = 'rgba(34,34,34,0.58)';
+      ctx.lineWidth = 1.4;
+      for (let c = 0; c < 11; c++) {
         let cx = rand() * w;
         let cy = rand() * h;
         ctx.beginPath();
@@ -706,8 +880,7 @@ export class World {
         }
         ctx.stroke();
       }
-    }, 1, 1);
-    asphaltBump.anisotropy = 8;
+    }, 1.85, 1, 1, 8);
 
     const asphaltRough = makeLinearTex(512, 512, (ctx, w, h) => {
       let seed = 31337;
@@ -715,20 +888,26 @@ export class World {
         seed = (seed * 16807) % 2147483647;
         return (seed - 1) / 2147483646;
       };
-      ctx.fillStyle = '#d4d4d4';
+      // Base rugosa ~0.82 (rgb 210), variando entre zonas polidas/óleo (~118) e agregado poeirento (~246)
+      ctx.fillStyle = 'rgb(212,212,212)';
       ctx.fillRect(0, 0, w, h);
-      for (let i = 0; i < 95; i++) {
-        const v = 175 + Math.floor(rand() * 62);
-        ctx.fillStyle = `rgba(${v},${v},${v},0.35)`;
-        ctx.fillRect(rand() * w, rand() * h, 24 + rand() * 44, 24 + rand() * 44);
+      for (let i = 0; i < 120; i++) {
+        const isPolished = i % 3 === 0;
+        const v = isPolished ? 118 + Math.floor(rand() * 34) : 216 + Math.floor(rand() * 30);
+        ctx.fillStyle = `rgba(${v},${v},${v},0.38)`;
+        fillWrappedRectHelper(ctx, w, h, rand() * w, rand() * h, 22 + rand() * 48, 22 + rand() * 48);
       }
-    }, 1, 1);
+      // Trilhos de pneu ligeiramente mais polidos
+      ctx.fillStyle = 'rgba(136,136,136,0.26)';
+      fillWrappedRectHelper(ctx, w, h, 92, 0, 52, h);
+      fillWrappedRectHelper(ctx, w, h, 356, 0, 52, h);
+    }, 1, 1, false, 8);
 
     const alley = makeCanvasTex(256, 256, (ctx, w, h) => {
       ctx.fillStyle = '#222328';
       ctx.fillRect(0, 0, w, h);
-      for (let i = 0; i < 1200; i++) {
-        ctx.fillStyle = i % 3 === 0 ? '#2d2f36' : '#18191d';
+      for (let i = 0; i < 1400; i++) {
+        ctx.fillStyle = i % 4 === 0 ? '#3a3835' : i % 3 === 0 ? '#2d2f36' : '#18191d';
         ctx.fillRect((i * 47) % w, (i * 89) % h, 3, 3);
       }
       ctx.fillStyle = '#3f4149';
@@ -736,6 +915,22 @@ export class World {
       ctx.fillRect(w - 18, 0, 18, h);
       ctx.fillStyle = '#141519';
       ctx.fillRect(w / 2 - 5, 0, 10, h);
+    }, 1, 1);
+
+    const alleyRough = makeLinearTex(256, 256, (ctx, w, h) => {
+      ctx.fillStyle = 'rgb(218,218,218)';
+      ctx.fillRect(0, 0, w, h);
+      // Valeta húmida central mais especular + bermas poeirentas foscas
+      ctx.fillStyle = 'rgb(112,112,112)';
+      ctx.fillRect(w / 2 - 9, 0, 18, h);
+      ctx.fillStyle = 'rgb(242,242,242)';
+      ctx.fillRect(0, 0, 22, h);
+      ctx.fillRect(w - 22, 0, 22, h);
+      for (let i = 0; i < 45; i++) {
+        const v = i % 2 === 0 ? 142 : 234;
+        ctx.fillStyle = `rgba(${v},${v},${v},0.3)`;
+        ctx.fillRect((i * 41) % w, (i * 73) % h, 26, 24);
+      }
     }, 1, 1);
 
     const makeSkyscraperFacade = (glassDark, glassLit, mullionHex, spandrelHex) => {
@@ -751,6 +946,9 @@ export class World {
           const y = 8 + r * rh;
           ctx.fillStyle = spandrelHex;
           ctx.fillRect(0, y - 2, w, 5);
+          // Oclusão subtil sob cada spandrel
+          ctx.fillStyle = 'rgba(0,0,0,0.22)';
+          ctx.fillRect(0, y + 2, w, 2.5);
           for (let c = 0; c < cols; c++) {
             const x = c * cw;
             const hash = (r * 13 + c * 7 + (r % 3) * 5) % 11;
@@ -775,6 +973,12 @@ export class World {
         for (let lx = 16; lx < w - 16; lx += 56) {
           ctx.fillRect(lx, h - 32, 40, 32);
         }
+        // Poeira urbana subtil junto ao nível térreo
+        const dustGrad = ctx.createLinearGradient(0, h - 26, 0, h);
+        dustGrad.addColorStop(0, 'rgba(130, 118, 102, 0.0)');
+        dustGrad.addColorStop(1, 'rgba(130, 118, 102, 0.22)');
+        ctx.fillStyle = dustGrad;
+        ctx.fillRect(0, h - 26, w, 26);
       }, 1, 1);
 
       const emissiveMap = makeCanvasTex(256, 512, (ctx, w, h) => {
@@ -807,6 +1011,54 @@ export class World {
       return { map, emissiveMap };
     };
 
+    const skyscraperNormal = makeNormalMapFromHeight(256, 512, (ctx, w, h) => {
+      ctx.fillStyle = '#b4b4b4';
+      ctx.fillRect(0, 0, w, h);
+      const rows = 14;
+      const cols = 8;
+      const cw = w / cols;
+      const rh = (h - 44) / rows;
+      for (let r = 0; r < rows; r++) {
+        const y = 8 + r * rh;
+        ctx.fillStyle = '#dcdcdc';
+        ctx.fillRect(0, y - 2, w, 5);
+        for (let c = 0; c < cols; c++) {
+          ctx.fillStyle = '#525252';
+          ctx.fillRect(c * cw + 3, y + 3, cw - 6, rh - 6);
+        }
+      }
+      ctx.fillStyle = '#f0f0f0';
+      for (let c = 0; c <= cols; c++) ctx.fillRect(c * cw - 1.5, 0, 3, h);
+      ctx.fillStyle = '#909090';
+      ctx.fillRect(0, h - 40, w, 40);
+      ctx.fillStyle = '#484848';
+      for (let lx = 16; lx < w - 16; lx += 56) ctx.fillRect(lx, h - 32, 40, 32);
+    }, 1.8, 1, 1);
+
+    const skyscraperRough = makeLinearTex(256, 512, (ctx, w, h) => {
+      // Spandrels metálicos/compósitos (~140), caixilhos (~98), painéis de vidro refletores (~28..48) com variação subtil de pó
+      ctx.fillStyle = 'rgb(142,142,142)';
+      ctx.fillRect(0, 0, w, h);
+      const rows = 14;
+      const cols = 8;
+      const cw = w / cols;
+      const rh = (h - 44) / rows;
+      for (let r = 0; r < rows; r++) {
+        const y = 8 + r * rh;
+        for (let c = 0; c < cols; c++) {
+          const g = 28 + (((r * 11 + c * 7) % 5) * 5);
+          ctx.fillStyle = `rgb(${g},${g},${g})`;
+          ctx.fillRect(c * cw + 3, y + 3, cw - 6, rh - 6);
+        }
+      }
+      ctx.fillStyle = 'rgb(96,96,96)';
+      for (let c = 0; c <= cols; c++) ctx.fillRect(c * cw - 1.5, 0, 3, h);
+      ctx.fillStyle = 'rgb(180,180,180)';
+      ctx.fillRect(0, h - 40, w, 40);
+      ctx.fillStyle = 'rgb(34,34,34)';
+      for (let lx = 16; lx < w - 16; lx += 56) ctx.fillRect(lx, h - 32, 40, 32);
+    }, 1, 1);
+
     const makeCommercialFacade = (wallHex, shutterHex, shopBandHex, shopSignText, azulejo = false) => {
       const map = makeCanvasTex(256, 512, (ctx, w, h) => {
         ctx.fillStyle = wallHex;
@@ -824,15 +1076,29 @@ export class World {
             }
           }
         } else {
-          ctx.fillStyle = 'rgba(0,0,0,0.04)';
+          ctx.fillStyle = 'rgba(0,0,0,0.045)';
           for (let y = 0; y < h - 108; y += 6) {
             if ((y / 6) % 3 === 0) ctx.fillRect(0, y, w, 2);
           }
+          // Desgaste subtil no reboco
+          for (let i = 0; i < 42; i++) {
+            ctx.fillStyle = i % 2 === 0 ? 'rgba(90, 74, 58, 0.06)' : 'rgba(245, 238, 224, 0.05)';
+            ctx.fillRect((i * 37) % w, (i * 61) % (h - 110), 18 + (i % 16), 24 + (i % 20));
+          }
         }
+        // Sombra de contacto/cornija superior
+        const topAo = ctx.createLinearGradient(0, 0, 0, 18);
+        topAo.addColorStop(0, 'rgba(20, 18, 16, 0.28)');
+        topAo.addColorStop(1, 'rgba(20, 18, 16, 0.0)');
+        ctx.fillStyle = topAo;
+        ctx.fillRect(0, 0, w, 18);
+
         ctx.fillStyle = '#cfc9bc';
         ctx.fillRect(0, h - 108, w, 108);
         ctx.fillStyle = shopBandHex;
         ctx.fillRect(8, h - 104, w - 16, 22);
+        ctx.fillStyle = 'rgba(0,0,0,0.22)';
+        ctx.fillRect(8, h - 82, w - 16, 4);
         ctx.fillStyle = '#fff5d6';
         ctx.font = 'bold 14px Arial, sans-serif';
         ctx.textAlign = 'center';
@@ -857,11 +1123,20 @@ export class World {
         for (let r = 0; r < rows; r++) {
           ctx.fillStyle = 'rgba(245, 240, 230, 0.48)';
           ctx.fillRect(0, startY + r * rowH - 5, w, 3);
+          ctx.fillStyle = 'rgba(25, 20, 16, 0.16)';
+          ctx.fillRect(0, startY + r * rowH - 2, w, 3);
           for (let c = 0; c < cols; c++) {
             const wx = c * cw + 13;
             const wy = startY + r * rowH + 4;
             const ww = cw - 26;
             const wh = rowH - 16;
+            // Escorrência subtil de desgaste/chuva sob peitoril
+            const streak = ctx.createLinearGradient(0, wy + wh, 0, wy + wh + 14);
+            streak.addColorStop(0, 'rgba(38, 32, 26, 0.22)');
+            streak.addColorStop(1, 'rgba(38, 32, 26, 0.0)');
+            ctx.fillStyle = streak;
+            ctx.fillRect(wx - 2, wy + wh + 2, ww + 4, 14);
+
             ctx.fillStyle = '#e6e1d6';
             ctx.fillRect(wx - 3, wy - 3, ww + 6, wh + 6);
             ctx.fillStyle = shutterHex;
@@ -876,6 +1151,13 @@ export class World {
             ctx.fillRect(wx - 3, wy + wh - 12, ww + 6, 2.5);
           }
         }
+
+        // Gradiente subtil de pó urbano junto ao rodapé térreo
+        const baseDust = ctx.createLinearGradient(0, h - 24, 0, h);
+        baseDust.addColorStop(0, 'rgba(138, 124, 104, 0.0)');
+        baseDust.addColorStop(1, 'rgba(116, 102, 84, 0.30)');
+        ctx.fillStyle = baseDust;
+        ctx.fillRect(0, h - 24, w, 24);
       }, 1, 1);
 
       const emissiveMap = makeCanvasTex(256, 512, (ctx, w, h) => {
@@ -907,13 +1189,122 @@ export class World {
       return { map, emissiveMap };
     };
 
+    const drawCommercialHeight = (ctx, w, h, azulejo = false) => {
+      ctx.fillStyle = '#9e9e9e';
+      ctx.fillRect(0, 0, w, h);
+      if (azulejo) {
+        ctx.fillStyle = '#b4b4b4';
+        for (let y = 0; y < h - 108; y += 16) {
+          for (let x = 0; x < w; x += 16) {
+            ctx.fillRect(x + 1, y + 1, 14, 14);
+          }
+        }
+      } else {
+        for (let i = 0; i < 1600; i++) {
+          const v = 148 + ((i * 17) % 22);
+          ctx.fillStyle = `rgb(${v},${v},${v})`;
+          ctx.fillRect((i * 37) % w, (i * 71) % (h - 108), 3, 3);
+        }
+      }
+      ctx.fillStyle = '#b8b8b8';
+      ctx.fillRect(0, h - 108, w, 108);
+      ctx.fillStyle = '#d8d8d8';
+      ctx.fillRect(8, h - 104, w - 16, 22);
+      for (const sx of [18, 98, 178]) {
+        ctx.fillStyle = '#707070';
+        ctx.fillRect(sx, h - 78, 60, 78);
+        ctx.fillStyle = '#3c3c3c';
+        ctx.fillRect(sx + 5, h - 72, 50, 46);
+      }
+      const rows = 5;
+      const cols = 4;
+      const cw = w / cols;
+      const startY = 20;
+      const rowH = (h - 134) / rows;
+      for (let r = 0; r < rows; r++) {
+        ctx.fillStyle = '#dcdcdc';
+        ctx.fillRect(0, startY + r * rowH - 5, w, 3);
+        for (let c = 0; c < cols; c++) {
+          const wx = c * cw + 13;
+          const wy = startY + r * rowH + 4;
+          const ww = cw - 26;
+          const wh = rowH - 16;
+          ctx.fillStyle = '#d2d2d2';
+          ctx.fillRect(wx - 3, wy - 3, ww + 6, wh + 6);
+          ctx.fillStyle = '#c4c4c4';
+          ctx.fillRect(wx - 7, wy, 6, wh);
+          ctx.fillRect(wx + ww + 1, wy, 6, wh);
+          ctx.fillStyle = '#363636';
+          ctx.fillRect(wx, wy, ww, wh);
+        }
+      }
+    };
+
+    const drawCommercialRough = (ctx, w, h, azulejo = false) => {
+      if (azulejo) {
+        // Juntas foscas (~220) + azulejo vidrado com brilho subtil (~68..86)
+        ctx.fillStyle = 'rgb(220,220,220)';
+        ctx.fillRect(0, 0, w, h);
+        for (let y = 0; y < h - 108; y += 16) {
+          for (let x = 0; x < w; x += 16) {
+            const v = 66 + (((x + y) / 16) % 3) * 8;
+            ctx.fillStyle = `rgb(${v},${v},${v})`;
+            ctx.fillRect(x + 1, y + 1, 14, 14);
+          }
+        }
+      } else {
+        ctx.fillStyle = 'rgb(212,212,212)';
+        ctx.fillRect(0, 0, w, h);
+        for (let i = 0; i < 60; i++) {
+          const v = 194 + ((i * 19) % 42);
+          ctx.fillStyle = `rgba(${v},${v},${v},0.45)`;
+          ctx.fillRect((i * 43) % w, (i * 67) % (h - 108), 24, 28);
+        }
+      }
+      ctx.fillStyle = 'rgb(222,222,222)';
+      ctx.fillRect(0, h - 108, w, 108);
+      for (const sx of [18, 98, 178]) {
+        ctx.fillStyle = 'rgb(34,34,34)';
+        ctx.fillRect(sx + 5, h - 72, 50, 46);
+      }
+      const rows = 5;
+      const cols = 4;
+      const cw = w / cols;
+      const startY = 20;
+      const rowH = (h - 134) / rows;
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          const wx = c * cw + 13;
+          const wy = startY + r * rowH + 4;
+          const ww = cw - 26;
+          const wh = rowH - 16;
+          ctx.fillStyle = 'rgb(34,34,34)';
+          ctx.fillRect(wx, wy, ww, wh);
+        }
+      }
+      // Base térrea mais fosca devido a pó
+      ctx.fillStyle = 'rgb(242,242,242)';
+      ctx.fillRect(0, h - 22, w, 22);
+    };
+
+    const commercialNormal = makeNormalMapFromHeight(256, 512, (ctx, w, h) => drawCommercialHeight(ctx, w, h, false), 1.9, 1, 1);
+    const commercialRough = makeLinearTex(256, 512, (ctx, w, h) => drawCommercialRough(ctx, w, h, false), 1, 1);
+    const azulejoNormal = makeNormalMapFromHeight(256, 512, (ctx, w, h) => drawCommercialHeight(ctx, w, h, true), 2.0, 1, 1);
+    const azulejoRough = makeLinearTex(256, 512, (ctx, w, h) => drawCommercialRough(ctx, w, h, true), 1, 1);
+
     const makeResidentialFacade = (wallHex, trimHex, shutterHex) => {
       const map = makeCanvasTex(256, 256, (ctx, w, h) => {
         ctx.fillStyle = wallHex;
         ctx.fillRect(0, 0, w, h);
+        for (let i = 0; i < 36; i++) {
+          ctx.fillStyle = i % 2 === 0 ? 'rgba(92, 78, 62, 0.06)' : 'rgba(255, 250, 240, 0.05)';
+          ctx.fillRect((i * 41) % w, (i * 59) % h, 20 + (i % 14), 18 + (i % 16));
+        }
         ctx.fillStyle = trimHex;
         ctx.fillRect(0, h - 28, w, 28);
         ctx.fillRect(0, 0, w, 10);
+        ctx.fillStyle = 'rgba(22, 18, 14, 0.18)';
+        ctx.fillRect(0, 10, w, 4);
 
         for (let r = 0; r < 2; r++) {
           const wy = 34 + r * 96;
@@ -925,6 +1316,8 @@ export class World {
               ctx.fillRect(wx + 28, h - 44, 5, 5);
               continue;
             }
+            ctx.fillStyle = 'rgba(40, 32, 24, 0.16)';
+            ctx.fillRect(wx - 2, wy + 50, 40, 10);
             ctx.fillStyle = trimHex;
             ctx.fillRect(wx - 4, wy - 4, 44, 56);
             ctx.fillStyle = shutterHex;
@@ -936,6 +1329,11 @@ export class World {
             ctx.fillRect(wx + 2, wy + 2, 15, 44);
           }
         }
+        const dustGrad = ctx.createLinearGradient(0, h - 22, 0, h);
+        dustGrad.addColorStop(0, 'rgba(130, 116, 96, 0.0)');
+        dustGrad.addColorStop(1, 'rgba(108, 94, 76, 0.28)');
+        ctx.fillStyle = dustGrad;
+        ctx.fillRect(0, h - 22, w, 22);
       }, 1, 1);
 
       const emissiveMap = makeCanvasTex(256, 256, (ctx, w, h) => {
@@ -956,6 +1354,56 @@ export class World {
       return { map, emissiveMap };
     };
 
+    const residentialNormal = makeNormalMapFromHeight(256, 256, (ctx, w, h) => {
+      ctx.fillStyle = '#a0a0a0';
+      ctx.fillRect(0, 0, w, h);
+      for (let i = 0; i < 1400; i++) {
+        const v = 148 + ((i * 23) % 24);
+        ctx.fillStyle = `rgb(${v},${v},${v})`;
+        ctx.fillRect((i * 31) % w, (i * 57) % h, 2, 2);
+      }
+      ctx.fillStyle = '#c4c4c4';
+      ctx.fillRect(0, h - 28, w, 28);
+      ctx.fillRect(0, 0, w, 10);
+      for (let r = 0; r < 2; r++) {
+        const wy = 34 + r * 96;
+        for (const wx of [32, 112, 188]) {
+          if (r === 1 && wx === 112) {
+            ctx.fillStyle = '#606060';
+            ctx.fillRect(wx - 2, h - 86, 40, 86);
+            continue;
+          }
+          ctx.fillStyle = '#d4d4d4';
+          ctx.fillRect(wx - 4, wy - 4, 44, 56);
+          ctx.fillStyle = '#c0c0c0';
+          ctx.fillRect(wx - 9, wy, 7, 48);
+          ctx.fillRect(wx + 38, wy, 7, 48);
+          ctx.fillStyle = '#383838';
+          ctx.fillRect(wx, wy, 36, 48);
+        }
+      }
+    }, 1.8, 1, 1);
+
+    const residentialRough = makeLinearTex(256, 256, (ctx, w, h) => {
+      ctx.fillStyle = 'rgb(220,220,220)';
+      ctx.fillRect(0, 0, w, h);
+      for (let i = 0; i < 40; i++) {
+        const v = 204 + ((i * 13) % 34);
+        ctx.fillStyle = `rgba(${v},${v},${v},0.42)`;
+        ctx.fillRect((i * 47) % w, (i * 73) % h, 24, 24);
+      }
+      for (let r = 0; r < 2; r++) {
+        const wy = 34 + r * 96;
+        for (const wx of [32, 112, 188]) {
+          if (r === 1 && wx === 112) continue;
+          ctx.fillStyle = 'rgb(38,38,38)';
+          ctx.fillRect(wx, wy, 36, 48);
+        }
+      }
+      ctx.fillStyle = 'rgb(242,242,242)';
+      ctx.fillRect(0, h - 22, w, 22);
+    }, 1, 1);
+
     const makeIndustrialFacade = (baseHex, stripeHex, brick = false) =>
       makeCanvasTex(256, 256, (ctx, w, h) => {
         ctx.fillStyle = baseHex;
@@ -970,6 +1418,11 @@ export class World {
             ctx.fillStyle = x % 16 === 0 ? 'rgba(255,255,255,0.07)' : 'rgba(0,0,0,0.12)';
             ctx.fillRect(x, 0, 4, h);
           }
+        }
+        // Manchas subtis de ferrugem / desgaste industrial
+        for (let i = 0; i < 28; i++) {
+          ctx.fillStyle = i % 2 === 0 ? 'rgba(92, 54, 30, 0.16)' : 'rgba(32, 34, 38, 0.14)';
+          ctx.fillRect((i * 43) % w, (i * 53) % h, 14 + (i % 12), 26 + (i % 24));
         }
         ctx.fillStyle = stripeHex;
         ctx.fillRect(0, h - 108, w, 10);
@@ -995,11 +1448,55 @@ export class World {
           ctx.fillStyle = '#eab308';
           ctx.fillRect(dx - 4, h - 8, 92, 8);
         }
+        const dustGrad = ctx.createLinearGradient(0, h - 24, 0, h);
+        dustGrad.addColorStop(0, 'rgba(96, 84, 68, 0.0)');
+        dustGrad.addColorStop(1, 'rgba(84, 72, 56, 0.34)');
+        ctx.fillStyle = dustGrad;
+        ctx.fillRect(0, h - 24, w, 24);
       }, 1, 1);
+
+    const industrialNormal = makeNormalMapFromHeight(256, 256, (ctx, w, h) => {
+      ctx.fillStyle = '#909090';
+      ctx.fillRect(0, 0, w, h);
+      for (let x = 0; x < w; x += 8) {
+        ctx.fillStyle = x % 16 === 0 ? '#d2d2d2' : '#646464';
+        ctx.fillRect(x, 0, 4, h);
+      }
+      for (let x = 20; x < w - 20; x += 58) {
+        ctx.fillStyle = '#3c3c3c';
+        ctx.fillRect(x, 28, 42, 26);
+      }
+      for (const dx of [28, 144]) {
+        ctx.fillStyle = '#585858';
+        ctx.fillRect(dx, h - 90, 84, 90);
+        ctx.fillStyle = '#989898';
+        for (let ry = h - 84; ry < h; ry += 14) ctx.fillRect(dx + 2, ry, 80, 7);
+      }
+    }, 2.0, 1, 1);
+
+    const industrialRough = makeLinearTex(256, 256, (ctx, w, h) => {
+      ctx.fillStyle = 'rgb(168,168,168)';
+      ctx.fillRect(0, 0, w, h);
+      for (let i = 0; i < 48; i++) {
+        const v = i % 2 === 0 ? 116 + (i % 24) : 204 + (i % 34);
+        ctx.fillStyle = `rgba(${v},${v},${v},0.42)`;
+        ctx.fillRect((i * 39) % w, (i * 61) % h, 24, 30);
+      }
+      for (let x = 20; x < w - 20; x += 58) {
+        ctx.fillStyle = 'rgb(44,44,44)';
+        ctx.fillRect(x + 3, 31, 36, 20);
+      }
+      ctx.fillStyle = 'rgb(236,236,236)';
+      ctx.fillRect(0, h - 22, w, 22);
+    }, 1, 1);
 
     const helipad = makeCanvasTex(256, 256, (ctx, w, h) => {
       ctx.fillStyle = '#2f333d';
       ctx.fillRect(0, 0, w, h);
+      for (let i = 0; i < 40; i++) {
+        ctx.fillStyle = i % 2 === 0 ? 'rgba(85,88,96,0.16)' : 'rgba(20,22,26,0.16)';
+        ctx.fillRect((i * 43) % w, (i * 67) % h, 24, 24);
+      }
       ctx.strokeStyle = '#facc15';
       ctx.lineWidth = 10;
       ctx.strokeRect(12, 12, w - 24, h - 24);
@@ -1025,10 +1522,14 @@ export class World {
         for (let x = 0; x < w; x += 16) {
           ctx.fillStyle = 'rgba(0,0,0,0.16)';
           ctx.fillRect(x, y, 2, 16);
+          if (((x + y) % 48) === 0) {
+            ctx.fillStyle = 'rgba(84, 72, 52, 0.22)';
+            ctx.fillRect(x + 2, y + 2, 12, 10);
+          }
         }
       }
     }, 3, 3);
-    const roofBump = makeLinearTex(128, 128, (ctx, w, h) => {
+    const roofNormal = makeNormalMapFromHeight(128, 128, (ctx, w, h) => {
       ctx.fillStyle = '#505050';
       ctx.fillRect(0, 0, w, h);
       for (let y = 0; y < h; y += 16) {
@@ -1039,16 +1540,75 @@ export class World {
           ctx.fillRect(x, y, 3, 16);
         }
       }
+    }, 2.2, 3, 3);
+    const roofRough = makeLinearTex(128, 128, (ctx, w, h) => {
+      ctx.fillStyle = 'rgb(214,214,214)';
+      ctx.fillRect(0, 0, w, h);
+      for (let i = 0; i < 36; i++) {
+        const v = i % 2 === 0 ? 182 : 244;
+        ctx.fillStyle = `rgba(${v},${v},${v},0.45)`;
+        ctx.fillRect((i * 29) % w, (i * 47) % h, 18, 14);
+      }
     }, 3, 3);
 
     const flatRoof = makeCanvasTex(128, 128, (ctx, w, h) => {
       ctx.fillStyle = '#575b64';
       ctx.fillRect(0, 0, w, h);
-      for (let i = 0; i < 600; i++) {
-        ctx.fillStyle = i % 2 === 0 ? '#646873' : '#494d56';
+      for (let i = 0; i < 650; i++) {
+        ctx.fillStyle = i % 3 === 0 ? '#696662' : i % 2 === 0 ? '#646873' : '#494d56';
         ctx.fillRect((i * 29) % w, (i * 53) % h, 3, 3);
       }
+      ctx.strokeStyle = 'rgba(30, 32, 38, 0.28)';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(0, 0, w, h);
+      ctx.beginPath();
+      ctx.moveTo(0, h / 2);
+      ctx.lineTo(w, h / 2);
+      ctx.stroke();
     }, 2, 2);
+
+    const flatRoofNormal = makeNormalMapFromHeight(128, 128, (ctx, w, h) => {
+      ctx.fillStyle = '#848484';
+      ctx.fillRect(0, 0, w, h);
+      for (let i = 0; i < 900; i++) {
+        const v = 96 + ((i * 23) % 72);
+        ctx.fillStyle = `rgb(${v},${v},${v})`;
+        ctx.fillRect((i * 29) % w, (i * 53) % h, 2, 2);
+      }
+      ctx.fillStyle = '#484848';
+      ctx.fillRect(0, h / 2 - 1, w, 2);
+      ctx.fillRect(w / 2 - 1, 0, 2, h);
+    }, 1.5, 2, 2);
+
+    const flatRoofRough = makeLinearTex(128, 128, (ctx, w, h) => {
+      ctx.fillStyle = 'rgb(212,212,212)';
+      ctx.fillRect(0, 0, w, h);
+      for (let i = 0; i < 32; i++) {
+        const v = i % 3 === 0 ? 136 : 238;
+        ctx.fillStyle = `rgba(${v},${v},${v},0.42)`;
+        ctx.fillRect((i * 31) % w, (i * 43) % h, 22, 18);
+      }
+    }, 2, 2);
+
+    const concreteDetailNormal = makeNormalMapFromHeight(128, 128, (ctx, w, h) => {
+      ctx.fillStyle = '#808080';
+      ctx.fillRect(0, 0, w, h);
+      for (let i = 0; i < 1400; i++) {
+        const v = 98 + ((i * 31) % 68);
+        ctx.fillStyle = `rgb(${v},${v},${v})`;
+        ctx.fillRect((i * 19) % w, (i * 47) % h, 2, 2);
+      }
+    }, 1.25, 3, 3);
+
+    const concreteDetailRough = makeLinearTex(128, 128, (ctx, w, h) => {
+      ctx.fillStyle = 'rgb(206,206,206)';
+      ctx.fillRect(0, 0, w, h);
+      for (let i = 0; i < 42; i++) {
+        const v = i % 2 === 0 ? 156 : 242;
+        ctx.fillStyle = `rgba(${v},${v},${v},0.38)`;
+        ctx.fillRect((i * 23) % w, (i * 37) % h, 18 + (i % 14), 16 + (i % 12));
+      }
+    }, 3, 3);
 
     const stoneWall = makeCanvasTex(256, 256, (ctx, w, h) => {
       ctx.fillStyle = '#b7aa94';
@@ -1063,14 +1623,30 @@ export class World {
           ctx.strokeRect(x + off, y, 38, 22);
         }
       }
+      for (let i = 0; i < 45; i++) {
+        ctx.fillStyle = i % 2 === 0 ? 'rgba(62, 54, 42, 0.12)' : 'rgba(210, 198, 176, 0.10)';
+        ctx.fillRect((i * 47) % w, (i * 61) % h, 26, 20);
+      }
     }, 4, 2);
-    const stoneBump = makeLinearTex(256, 256, (ctx, w, h) => {
-      ctx.fillStyle = '#282828';
+    const stoneNormal = makeNormalMapFromHeight(256, 256, (ctx, w, h) => {
+      ctx.fillStyle = '#242424';
       ctx.fillRect(0, 0, w, h);
       for (let y = 0; y < h; y += 24) {
         const off = (y / 24) % 2 === 0 ? 0 : 20;
         for (let x = -20; x < w; x += 40) {
           const v = (x + y) % 3 === 0 ? 225 : 190;
+          ctx.fillStyle = `rgb(${v},${v},${v})`;
+          ctx.fillRect(x + off + 2, y + 2, 34, 18);
+        }
+      }
+    }, 2.4, 4, 2);
+    const stoneRough = makeLinearTex(256, 256, (ctx, w, h) => {
+      ctx.fillStyle = 'rgb(246,246,246)';
+      ctx.fillRect(0, 0, w, h);
+      for (let y = 0; y < h; y += 24) {
+        const off = (y / 24) % 2 === 0 ? 0 : 20;
+        for (let x = -20; x < w; x += 40) {
+          const v = 186 + (((x * 7 + y * 11) % 5) * 10);
           ctx.fillStyle = `rgb(${v},${v},${v})`;
           ctx.fillRect(x + off + 2, y + 2, 34, 18);
         }
@@ -1081,17 +1657,26 @@ export class World {
       ctx.fillStyle = '#36612a';
       ctx.fillRect(0, 0, w, h);
       for (let i = 0; i < 1500; i++) {
-        ctx.fillStyle = i % 2 === 0 ? '#457535' : '#2b4f21';
+        ctx.fillStyle = i % 5 === 0 ? '#5b6c36' : i % 2 === 0 ? '#457535' : '#2b4f21';
         ctx.fillRect((i * 37) % w, (i * 83) % h, 3, 3);
       }
     }, 1, 1);
-    const grassBump = makeLinearTex(256, 256, (ctx, w, h) => {
+    const grassNormal = makeNormalMapFromHeight(256, 256, (ctx, w, h) => {
       ctx.fillStyle = '#7c7c7c';
       ctx.fillRect(0, 0, w, h);
       for (let i = 0; i < 2400; i++) {
-        const v = i % 2 === 0 ? 170 : 88;
+        const v = i % 2 === 0 ? 174 : 84;
         ctx.fillStyle = `rgb(${v},${v},${v})`;
         ctx.fillRect((i * 41) % w, (i * 97) % h, 2, 3);
+      }
+    }, 1.8, 1, 1);
+    const grassRough = makeLinearTex(256, 256, (ctx, w, h) => {
+      ctx.fillStyle = 'rgb(228,228,228)';
+      ctx.fillRect(0, 0, w, h);
+      for (let i = 0; i < 48; i++) {
+        const v = i % 2 === 0 ? 196 : 246;
+        ctx.fillStyle = `rgba(${v},${v},${v},0.42)`;
+        ctx.fillRect((i * 37) % w, (i * 61) % h, 28, 28);
       }
     }, 1, 1);
 
@@ -1115,7 +1700,7 @@ export class World {
         ctx.fillRect((i * 53) % w, (i * 97) % h, 2, 2);
       }
     }, 10, 26);
-    const sandBump = makeLinearTex(256, 256, (ctx, w, h) => {
+    const sandNormal = makeNormalMapFromHeight(256, 256, (ctx, w, h) => {
       ctx.fillStyle = '#808080';
       ctx.fillRect(0, 0, w, h);
       for (let y = 0; y < h; y += 12) {
@@ -1126,13 +1711,22 @@ export class World {
           else ctx.lineTo(x, wy);
         }
         ctx.lineWidth = 5;
-        ctx.strokeStyle = 'rgba(210,210,210,0.42)';
+        ctx.strokeStyle = 'rgba(214,214,214,0.48)';
         ctx.stroke();
       }
       for (let i = 0; i < 1600; i++) {
-        const v = i % 2 === 0 ? 155 : 100;
+        const v = i % 2 === 0 ? 158 : 98;
         ctx.fillStyle = `rgb(${v},${v},${v})`;
         ctx.fillRect((i * 37) % w, (i * 73) % h, 2, 2);
+      }
+    }, 1.7, 10, 26);
+    const sandRough = makeLinearTex(256, 256, (ctx, w, h) => {
+      ctx.fillStyle = 'rgb(226,226,226)';
+      ctx.fillRect(0, 0, w, h);
+      for (let i = 0; i < 54; i++) {
+        const v = i % 3 === 0 ? 168 : 244;
+        ctx.fillStyle = `rgba(${v},${v},${v},0.36)`;
+        ctx.fillRect((i * 41) % w, (i * 59) % h, 30, 22);
       }
     }, 10, 26);
 
@@ -1153,7 +1747,7 @@ export class World {
       ctx.fillStyle = topGrad;
       ctx.fillRect(0, 0, w, 56);
     }, 14, 1);
-    const cliffBump = makeLinearTex(256, 256, (ctx, w, h) => {
+    const cliffNormal = makeNormalMapFromHeight(256, 256, (ctx, w, h) => {
       ctx.fillStyle = '#808080';
       ctx.fillRect(0, 0, w, h);
       for (let y = 0; y < h; y += 16) {
@@ -1168,6 +1762,15 @@ export class World {
         ctx.fillStyle = `rgb(${v},${v},${v})`;
         ctx.fillRect((i * 59) % w, (i * 83) % h, 4, 8);
       }
+    }, 2.8, 14, 1);
+    const cliffRough = makeLinearTex(256, 256, (ctx, w, h) => {
+      ctx.fillStyle = 'rgb(228,228,228)';
+      ctx.fillRect(0, 0, w, h);
+      for (let y = 0; y < h; y += 16) {
+        const v = 190 + ((y * 5) % 52);
+        ctx.fillStyle = `rgb(${v},${v},${v})`;
+        ctx.fillRect(0, y, w, 15);
+      }
     }, 14, 1);
 
     const woodDeck = makeCanvasTex(128, 128, (ctx, w, h) => {
@@ -1179,12 +1782,38 @@ export class World {
         ctx.fillStyle = '#4f3a24';
         ctx.fillRect(0, y, w, 1.5);
       }
+      // Pó de areia subtil nas bermas do passadiço e desgaste central de peões
+      const edgeL = ctx.createLinearGradient(0, 0, 26, 0);
+      edgeL.addColorStop(0, 'rgba(216, 194, 146, 0.34)');
+      edgeL.addColorStop(1, 'rgba(216, 194, 146, 0.0)');
+      ctx.fillStyle = edgeL;
+      ctx.fillRect(0, 0, 26, h);
+      const edgeR = ctx.createLinearGradient(w - 26, 0, w, 0);
+      edgeR.addColorStop(0, 'rgba(216, 194, 146, 0.0)');
+      edgeR.addColorStop(1, 'rgba(216, 194, 146, 0.34)');
+      ctx.fillStyle = edgeR;
+      ctx.fillRect(w - 26, 0, 26, h);
     }, 1, 28);
-    const woodBump = makeLinearTex(128, 128, (ctx, w, h) => {
+    const woodNormal = makeNormalMapFromHeight(128, 128, (ctx, w, h) => {
       ctx.fillStyle = '#c8c8c8';
       ctx.fillRect(0, 0, w, h);
       for (let y = 0; y < h; y += 16) {
         ctx.fillStyle = '#242424';
+        ctx.fillRect(0, y, w, 2);
+        for (let i = 0; i < 6; i++) {
+          ctx.fillStyle = i % 2 === 0 ? '#dcdcdc' : '#b2b2b2';
+          ctx.fillRect(0, y + 3 + i * 2, w, 1);
+        }
+      }
+    }, 2.0, 1, 28);
+    const woodRough = makeLinearTex(128, 128, (ctx, w, h) => {
+      ctx.fillStyle = 'rgb(232,232,232)';
+      ctx.fillRect(0, 0, w, h);
+      // Corredor central ligeiramente polido pelos passos (~165) vs bordas arenosas (~244)
+      ctx.fillStyle = 'rgb(168,168,168)';
+      ctx.fillRect(w * 0.24, 0, w * 0.52, h);
+      for (let y = 0; y < h; y += 16) {
+        ctx.fillStyle = 'rgb(248,248,248)';
         ctx.fillRect(0, y, w, 2);
       }
     }, 1, 28);
@@ -1289,33 +1918,57 @@ export class World {
     ];
 
     return {
+      contactShadow,
       calcada,
-      calcadaBump,
+      calcadaNormal,
+      calcadaRough,
       sidewalkCalcada,
-      sidewalkCalcadaBump,
+      sidewalkCalcadaNormal,
+      sidewalkCalcadaRough,
       rossioWave,
-      rossioWaveBump,
+      rossioWaveNormal,
       asphalt,
-      asphaltBump,
+      asphaltNormal,
       asphaltRough,
       avenueRoad: asphalt,
       road: asphalt,
       alley,
+      alleyRough,
       intersection: asphalt,
       helipad,
       roofTile,
-      roofBump,
+      roofNormal,
+      roofRough,
       flatRoof,
+      flatRoofNormal,
+      flatRoofRough,
+      concreteDetailNormal,
+      concreteDetailRough,
       stoneWall,
-      stoneBump,
+      stoneNormal,
+      stoneRough,
       grass,
-      grassBump,
+      grassNormal,
+      grassRough,
       sand,
-      sandBump,
+      sandNormal,
+      sandRough,
       cliffRock,
-      cliffBump,
+      cliffNormal,
+      cliffRough,
       woodDeck,
-      woodBump,
+      woodNormal,
+      woodRough,
+      skyscraperNormal,
+      skyscraperRough,
+      commercialNormal,
+      commercialRough,
+      azulejoNormal,
+      azulejoRough,
+      residentialNormal,
+      residentialRough,
+      industrialNormal,
+      industrialRough,
       cloudPuff,
       sunGlow,
       rampStripes,
@@ -1331,97 +1984,170 @@ export class World {
   }
 
   createSharedMaterials() {
+    const azulejoIndices = new Set([2, 5]);
     return {
-      facades: this.textures.facades.map(
-        (tex, idx) =>
-          new THREE.MeshStandardMaterial({
-            map: tex,
-            emissive: new THREE.Color(0xffffff),
-            emissiveMap: this.textures.facadeEmissives[idx],
-            emissiveIntensity: 0.25,
-            roughness: 0.74,
-            metalness: 0.08,
-            envMapIntensity: 0.35
-          })
-      ),
+      facades: this.textures.facades.map((tex, idx) => {
+        const isAzulejo = azulejoIndices.has(idx);
+        return new THREE.MeshStandardMaterial({
+          map: tex,
+          normalMap: isAzulejo ? this.textures.azulejoNormal : this.textures.commercialNormal,
+          normalScale: new THREE.Vector2(0.58, 0.58),
+          roughnessMap: isAzulejo ? this.textures.azulejoRough : this.textures.commercialRough,
+          emissive: new THREE.Color(0xffffff),
+          emissiveMap: this.textures.facadeEmissives[idx],
+          emissiveIntensity: 0.25,
+          roughness: 1.0,
+          metalness: isAzulejo ? 0.14 : 0.08,
+          envMapIntensity: isAzulejo ? 0.72 : 0.55
+        });
+      }),
       skyscrapers: this.textures.skyscrapers.map(
         (tex, idx) =>
           new THREE.MeshStandardMaterial({
             map: tex,
+            normalMap: this.textures.skyscraperNormal,
+            normalScale: new THREE.Vector2(0.52, 0.52),
+            roughnessMap: this.textures.skyscraperRough,
             emissive: new THREE.Color(0xffffff),
             emissiveMap: this.textures.skyscraperEmissives[idx],
             emissiveIntensity: 0.3,
-            roughness: 0.22,
-            metalness: 0.62,
-            envMapIntensity: 1.25
+            roughness: 1.0,
+            metalness: 0.58,
+            envMapIntensity: 1.35
           })
       ),
       residential: this.textures.residential.map(
         (tex, idx) =>
           new THREE.MeshStandardMaterial({
             map: tex,
+            normalMap: this.textures.residentialNormal,
+            normalScale: new THREE.Vector2(0.52, 0.52),
+            roughnessMap: this.textures.residentialRough,
             emissive: new THREE.Color(0xffffff),
             emissiveMap: this.textures.residentialEmissives[idx],
             emissiveIntensity: 0.2,
-            roughness: 0.84,
+            roughness: 1.0,
             metalness: 0.04,
-            envMapIntensity: 0.25
+            envMapIntensity: 0.42
           })
       ),
       industrial: this.textures.industrial.map(
-        (tex) => new THREE.MeshStandardMaterial({ map: tex, roughness: 0.65, metalness: 0.32 })
+        (tex) =>
+          new THREE.MeshStandardMaterial({
+            map: tex,
+            normalMap: this.textures.industrialNormal,
+            normalScale: new THREE.Vector2(0.62, 0.62),
+            roughnessMap: this.textures.industrialRough,
+            roughness: 1.0,
+            metalness: 0.32,
+            envMapIntensity: 0.62
+          })
       ),
       roof: new THREE.MeshStandardMaterial({
         map: this.textures.roofTile,
-        bumpMap: this.textures.roofBump,
-        bumpScale: 0.1,
-        roughness: 0.88
+        normalMap: this.textures.roofNormal,
+        normalScale: new THREE.Vector2(0.75, 0.75),
+        roughnessMap: this.textures.roofRough,
+        roughness: 1.0
       }),
-      flatRoof: new THREE.MeshStandardMaterial({ map: this.textures.flatRoof, roughness: 0.85, metalness: 0.1 }),
-      helipad: new THREE.MeshStandardMaterial({ map: this.textures.helipad, roughness: 0.65, metalness: 0.2 }),
+      flatRoof: new THREE.MeshStandardMaterial({
+        map: this.textures.flatRoof,
+        normalMap: this.textures.flatRoofNormal,
+        normalScale: new THREE.Vector2(0.45, 0.45),
+        roughnessMap: this.textures.flatRoofRough,
+        roughness: 1.0,
+        metalness: 0.08
+      }),
+      helipad: new THREE.MeshStandardMaterial({
+        map: this.textures.helipad,
+        normalMap: this.textures.flatRoofNormal,
+        normalScale: new THREE.Vector2(0.32, 0.32),
+        roughnessMap: this.textures.flatRoofRough,
+        roughness: 0.85,
+        metalness: 0.16
+      }),
       pombalYellow: new THREE.MeshStandardMaterial({
         map: this.textures.facades[0],
+        normalMap: this.textures.commercialNormal,
+        normalScale: new THREE.Vector2(0.55, 0.55),
+        roughnessMap: this.textures.commercialRough,
         emissive: new THREE.Color(0xffffff),
         emissiveMap: this.textures.facadeEmissives[0],
         emissiveIntensity: 0.25,
-        roughness: 0.75
+        roughness: 1.0,
+        envMapIntensity: 0.52
       }),
       stone: new THREE.MeshStandardMaterial({
         map: this.textures.stoneWall,
-        bumpMap: this.textures.stoneBump,
-        bumpScale: 0.14,
-        roughness: 0.9
+        normalMap: this.textures.stoneNormal,
+        normalScale: new THREE.Vector2(0.85, 0.85),
+        roughnessMap: this.textures.stoneRough,
+        roughness: 1.0
       }),
-      limestone: new THREE.MeshStandardMaterial({ color: 0xe3ddd0, roughness: 0.8 }),
-      podiumDark: new THREE.MeshStandardMaterial({ color: 0x222730, roughness: 0.36, metalness: 0.48, envMapIntensity: 0.8 }),
+      limestone: new THREE.MeshStandardMaterial({
+        color: 0xe3ddd0,
+        normalMap: this.textures.concreteDetailNormal,
+        normalScale: new THREE.Vector2(0.38, 0.38),
+        roughnessMap: this.textures.concreteDetailRough,
+        roughness: 0.92
+      }),
+      podiumDark: new THREE.MeshStandardMaterial({
+        color: 0x222730,
+        normalMap: this.textures.concreteDetailNormal,
+        normalScale: new THREE.Vector2(0.24, 0.24),
+        roughnessMap: this.textures.concreteDetailRough,
+        roughness: 0.55,
+        metalness: 0.46,
+        envMapIntensity: 0.9
+      }),
       crownGlow: new THREE.MeshStandardMaterial({ color: 0xffe4a8, emissive: 0xffb84d, emissiveIntensity: 0.85 }),
-      iron: new THREE.MeshStandardMaterial({ color: 0x2a2f38, metalness: 0.72, roughness: 0.38, envMapIntensity: 0.9 }),
-      bridgeRed: new THREE.MeshStandardMaterial({ color: 0xb83025, metalness: 0.45, roughness: 0.45, envMapIntensity: 0.7 }),
+      iron: new THREE.MeshStandardMaterial({
+        color: 0x2a2f38,
+        normalMap: this.textures.concreteDetailNormal,
+        normalScale: new THREE.Vector2(0.22, 0.22),
+        roughnessMap: this.textures.concreteDetailRough,
+        metalness: 0.72,
+        roughness: 0.52,
+        envMapIntensity: 0.95
+      }),
+      bridgeRed: new THREE.MeshStandardMaterial({
+        color: 0xb83025,
+        normalMap: this.textures.concreteDetailNormal,
+        normalScale: new THREE.Vector2(0.28, 0.28),
+        roughnessMap: this.textures.concreteDetailRough,
+        metalness: 0.45,
+        roughness: 0.62,
+        envMapIntensity: 0.8
+      }),
       // Materiais rodoviários e urbanos com polygonOffset (depthBias) ativo para zero cintilação!
       asphalt: new THREE.MeshStandardMaterial({
         map: this.textures.asphalt,
-        bumpMap: this.textures.asphaltBump,
-        bumpScale: 0.035,
+        normalMap: this.textures.asphaltNormal,
+        normalScale: new THREE.Vector2(0.55, 0.55),
         roughnessMap: this.textures.asphaltRough,
-        roughness: 0.9,
+        roughness: 1.0,
         metalness: 0.05,
+        envMapIntensity: 0.65,
         polygonOffset: true,
         polygonOffsetFactor: -2,
         polygonOffsetUnits: -2
       }),
       alleyAsphalt: new THREE.MeshStandardMaterial({
         map: this.textures.alley,
-        bumpMap: this.textures.asphaltBump,
-        bumpScale: 0.03,
-        roughness: 0.88,
-        metalness: 0.04,
+        normalMap: this.textures.asphaltNormal,
+        normalScale: new THREE.Vector2(0.48, 0.48),
+        roughnessMap: this.textures.alleyRough,
+        roughness: 1.0,
+        metalness: 0.05,
+        envMapIntensity: 0.6,
         polygonOffset: true,
         polygonOffsetFactor: -2,
         polygonOffsetUnits: -2
       }),
       roadMarkingWhite: new THREE.MeshStandardMaterial({
         color: 0xe6e8ee,
-        roughness: 0.72,
+        roughnessMap: this.textures.concreteDetailRough,
+        roughness: 0.82,
         metalness: 0.02,
         polygonOffset: true,
         polygonOffsetFactor: -10,
@@ -1429,7 +2155,8 @@ export class World {
       }),
       roadMarkingYellow: new THREE.MeshStandardMaterial({
         color: 0xf0b83a,
-        roughness: 0.72,
+        roughnessMap: this.textures.concreteDetailRough,
+        roughness: 0.82,
         metalness: 0.02,
         polygonOffset: true,
         polygonOffsetFactor: -10,
@@ -1437,80 +2164,102 @@ export class World {
       }),
       sidewalkTop: new THREE.MeshStandardMaterial({
         map: this.textures.sidewalkCalcada,
-        bumpMap: this.textures.sidewalkCalcadaBump,
-        bumpScale: 0.045,
-        roughness: 0.88
+        normalMap: this.textures.sidewalkCalcadaNormal,
+        normalScale: new THREE.Vector2(0.62, 0.62),
+        roughnessMap: this.textures.sidewalkCalcadaRough,
+        roughness: 1.0,
+        envMapIntensity: 0.55
       }),
       rossioTop: new THREE.MeshStandardMaterial({
         map: this.textures.rossioWave,
-        bumpMap: this.textures.rossioWaveBump,
-        bumpScale: 0.045,
-        roughness: 0.88
+        normalMap: this.textures.rossioWaveNormal,
+        normalScale: new THREE.Vector2(0.62, 0.62),
+        roughnessMap: this.textures.sidewalkCalcadaRough,
+        roughness: 1.0,
+        envMapIntensity: 0.58
       }),
       curbStone: new THREE.MeshStandardMaterial({
         color: 0x8d8a82,
-        roughness: 0.84
+        normalMap: this.textures.concreteDetailNormal,
+        normalScale: new THREE.Vector2(0.42, 0.42),
+        roughnessMap: this.textures.concreteDetailRough,
+        roughness: 0.94
       }),
       parkGrass: new THREE.MeshStandardMaterial({
         map: this.textures.grass,
-        bumpMap: this.textures.grassBump,
-        bumpScale: 0.045,
-        roughness: 0.94,
+        normalMap: this.textures.grassNormal,
+        normalScale: new THREE.Vector2(0.52, 0.52),
+        roughnessMap: this.textures.grassRough,
+        roughness: 1.0,
         polygonOffset: true,
         polygonOffsetFactor: -1,
         polygonOffsetUnits: -1
       }),
       parkPath: new THREE.MeshStandardMaterial({
         color: 0xd6cfc0,
-        roughness: 0.9,
+        normalMap: this.textures.concreteDetailNormal,
+        normalScale: new THREE.Vector2(0.35, 0.35),
+        roughnessMap: this.textures.concreteDetailRough,
+        roughness: 0.95,
         polygonOffset: true,
         polygonOffsetFactor: -2,
         polygonOffsetUnits: -2
       }),
       yardConcrete: new THREE.MeshStandardMaterial({
         color: 0x454850,
-        roughness: 0.92,
+        normalMap: this.textures.flatRoofNormal,
+        normalScale: new THREE.Vector2(0.42, 0.42),
+        roughnessMap: this.textures.flatRoofRough,
+        roughness: 1.0,
         polygonOffset: true,
         polygonOffsetFactor: -1,
         polygonOffsetUnits: -1
       }),
       plazaGranite: new THREE.MeshStandardMaterial({
         color: 0x9fa4ad,
-        roughness: 0.72,
+        normalMap: this.textures.concreteDetailNormal,
+        normalScale: new THREE.Vector2(0.36, 0.36),
+        roughnessMap: this.textures.concreteDetailRough,
+        roughness: 0.82,
         metalness: 0.1,
+        envMapIntensity: 0.6,
         polygonOffset: true,
         polygonOffsetFactor: -1,
         polygonOffsetUnits: -1
       }),
       beachOverlay: new THREE.MeshStandardMaterial({
         map: this.textures.sand,
-        bumpMap: this.textures.sandBump,
-        bumpScale: 0.055,
-        roughness: 0.93,
+        normalMap: this.textures.sandNormal,
+        normalScale: new THREE.Vector2(0.58, 0.58),
+        roughnessMap: this.textures.sandRough,
+        roughness: 1.0,
         polygonOffset: true,
         polygonOffsetFactor: -1,
         polygonOffsetUnits: -1
       }),
       beachSand: new THREE.MeshStandardMaterial({
         map: this.textures.sand,
-        bumpMap: this.textures.sandBump,
-        bumpScale: 0.055,
-        roughness: 0.93,
+        normalMap: this.textures.sandNormal,
+        normalScale: new THREE.Vector2(0.58, 0.58),
+        roughnessMap: this.textures.sandRough,
+        roughness: 1.0,
         polygonOffset: true,
         polygonOffsetFactor: -1,
         polygonOffsetUnits: -1
       }),
       cliff: new THREE.MeshStandardMaterial({
         map: this.textures.cliffRock,
-        bumpMap: this.textures.cliffBump,
-        bumpScale: 0.26,
-        roughness: 0.92
+        normalMap: this.textures.cliffNormal,
+        normalScale: new THREE.Vector2(1.05, 1.05),
+        roughnessMap: this.textures.cliffRough,
+        roughness: 1.0
       }),
       woodBoardwalk: new THREE.MeshStandardMaterial({
         map: this.textures.woodDeck,
-        bumpMap: this.textures.woodBump,
-        bumpScale: 0.05,
-        roughness: 0.84
+        normalMap: this.textures.woodNormal,
+        normalScale: new THREE.Vector2(0.65, 0.65),
+        roughnessMap: this.textures.woodRough,
+        roughness: 1.0
       }),
       distantHills: new THREE.MeshStandardMaterial({
         color: 0x3b4d3b,
@@ -2541,14 +3290,17 @@ export class World {
   }
 
   buildGroundAndWater() {
+    this.cityFloorMat = new THREE.MeshStandardMaterial({
+      map: this.textures.calcada,
+      normalMap: this.textures.calcadaNormal,
+      normalScale: new THREE.Vector2(0.58, 0.58),
+      roughnessMap: this.textures.calcadaRough,
+      roughness: 1.0,
+      envMapIntensity: 0.52
+    });
     const cityFloor = new THREE.Mesh(
       new THREE.PlaneGeometry(880, 720),
-      new THREE.MeshStandardMaterial({
-        map: this.textures.calcada,
-        bumpMap: this.textures.calcadaBump,
-        bumpScale: 0.04,
-        roughness: 0.92
-      })
+      this.cityFloorMat
     );
     cityFloor.rotation.x = -Math.PI / 2;
     cityFloor.position.set(0, this.roadHeights.terrain, -140);
@@ -4849,12 +5601,7 @@ export class World {
     const msY = 10;
     const msBase = new THREE.Mesh(
       new THREE.BoxGeometry(412, 14, 325),
-      new THREE.MeshStandardMaterial({
-        map: this.textures.calcada,
-        bumpMap: this.textures.calcadaBump,
-        bumpScale: 0.04,
-        roughness: 0.92
-      })
+      this.cityFloorMat
     );
     msBase.position.set(-256, msY - 7, 738);
     msBase.receiveShadow = true;
