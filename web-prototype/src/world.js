@@ -214,7 +214,71 @@ class InstancedBatcher {
 }
 
 export class World {
+  static installExponentialHeightFogShader() {
+    if (World._expHeightFogInstalled) return;
+    World._expHeightFogInstalled = true;
+
+    THREE.ShaderChunk.fog_pars_vertex = `
+#ifdef USE_FOG
+  varying float vFogDepth;
+  varying vec3 vFogWorldOffset;
+  varying float vFogCamY;
+#endif
+`;
+
+    THREE.ShaderChunk.fog_vertex = `
+#ifdef USE_FOG
+  vFogDepth = - mvPosition.z;
+  vFogWorldOffset = mvPosition.xyz * mat3( viewMatrix );
+  vFogCamY = cameraPosition.y;
+#endif
+`;
+
+    THREE.ShaderChunk.fog_pars_fragment = `
+#ifdef USE_FOG
+  uniform vec3 fogColor;
+  varying float vFogDepth;
+  varying vec3 vFogWorldOffset;
+  varying float vFogCamY;
+  #ifdef FOG_EXP2
+    uniform float fogDensity;
+  #else
+    uniform float fogNear;
+    uniform float fogFar;
+  #endif
+#endif
+`;
+
+    THREE.ShaderChunk.fog_fragment = `
+#ifdef USE_FOG
+  #ifdef FOG_EXP2
+    float fogRayDist = length( vFogWorldOffset );
+    float fogBaseH = -1.2;
+    float fogFalloff = 0.024;
+    float camH = clamp( vFogCamY - fogBaseH, -6.0, 260.0 );
+    float kDy = fogFalloff * vFogWorldOffset.y;
+    float lineIntegral = ( abs( kDy ) > 0.001 )
+      ? ( ( 1.0 - exp( - clamp( kDy, -20.0, 20.0 ) ) ) / kDy )
+      : ( 1.0 - 0.5 * kDy );
+    float heightDensity = fogDensity * 1.45 * exp( - clamp( fogFalloff * camH, -2.5, 8.0 ) );
+    float opticalDepth = max( 0.0, heightDensity * fogRayDist * lineIntegral );
+    float heightFog = 1.0 - exp( - opticalDepth );
+    float upperAtmoFog = 1.0 - exp( - ( fogDensity * 0.46 ) * ( fogDensity * 0.46 ) * fogRayDist * fogRayDist );
+    float fogFactor = clamp( max( heightFog, upperAtmoFog * 0.65 ), 0.0, 0.965 );
+    float fragWorldY = vFogCamY + vFogWorldOffset.y;
+    float lowMistBand = clamp( exp( - max( fragWorldY - fogBaseH, 0.0 ) * 0.038 ), 0.0, 1.0 );
+    vec3 horizonMistColor = mix( fogColor, fogColor * vec3( 1.06, 1.03, 0.98 ) + vec3( 0.028, 0.028, 0.034 ), lowMistBand * 0.36 );
+    gl_FragColor.rgb = mix( gl_FragColor.rgb, horizonMistColor, fogFactor );
+  #else
+    float fogFactor = smoothstep( fogNear, fogFar, vFogDepth );
+    gl_FragColor.rgb = mix( gl_FragColor.rgb, fogColor, fogFactor );
+  #endif
+#endif
+`;
+  }
+
   constructor(scene, renderer = null) {
+    World.installExponentialHeightFogShader();
     this.scene = scene;
     this.renderer = renderer;
     this.waterMaterials = [];
@@ -2383,9 +2447,23 @@ export class World {
           vec3 foamColor = mix(vec3(0.88, 0.93, 0.97), uSkyColor * 0.55 + vec3(0.45), 0.35);
           col = mix(col, foamColor, foam);
 
-          float fogDist = length(vWorldPos - cameraPosition);
-          float fogFactor = 1.0 - exp(-uFogDensity * uFogDensity * fogDist * fogDist);
-          col = mix(col, uFogColor, clamp(fogFactor, 0.0, 1.0));
+          vec3 fogOffset = vWorldPos - cameraPosition;
+          float fogRayDist = length(fogOffset);
+          float fogBaseH = -1.2;
+          float fogFalloff = 0.024;
+          float camH = clamp(cameraPosition.y - fogBaseH, -6.0, 260.0);
+          float kDy = fogFalloff * fogOffset.y;
+          float lineIntegral = (abs(kDy) > 0.001)
+            ? ((1.0 - exp(-clamp(kDy, -20.0, 20.0))) / kDy)
+            : (1.0 - 0.5 * kDy);
+          float heightDensity = uFogDensity * 1.45 * exp(-clamp(fogFalloff * camH, -2.5, 8.0));
+          float opticalDepth = max(0.0, heightDensity * fogRayDist * lineIntegral);
+          float heightFog = 1.0 - exp(-opticalDepth);
+          float upperAtmoFog = 1.0 - exp(-(uFogDensity * 0.46) * (uFogDensity * 0.46) * fogRayDist * fogRayDist);
+          float fogFactor = clamp(max(heightFog, upperAtmoFog * 0.65), 0.0, 0.965);
+          float lowMistBand = clamp(exp(-max(vWorldPos.y - fogBaseH, 0.0) * 0.038), 0.0, 1.0);
+          vec3 horizonMistColor = mix(uFogColor, uFogColor * vec3(1.06, 1.03, 0.98) + vec3(0.028, 0.028, 0.034), lowMistBand * 0.36);
+          col = mix(col, horizonMistColor, fogFactor);
 
           float alpha = mix(0.93, 0.98, clamp(foam + fresnel * 0.4, 0.0, 1.0));
           gl_FragColor = vec4(col, alpha);
