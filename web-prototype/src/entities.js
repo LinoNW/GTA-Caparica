@@ -485,13 +485,16 @@ export class EntityManager {
       maxHealth: spec.health,
       hydraulicsPhase: 0,
       exploded: false,
+      id: (this._nextVehicleId = (this._nextVehicleId || 0) + 1),
       aiPolice: !!extra.aiPolice,
       aiTraffic: !!extra.aiTraffic,
       trafficEdge: extra.trafficEdge || null,
-      trafficLaneOffset: extra.trafficLaneOffset || 3.1,
+      trafficNext: null,
+      trafficLaneOffset: extra.trafficLaneOffset ?? 3.1,
       trafficAxis: extra.trafficAxis || 'ns',
       trafficDir: extra.trafficDir || -1,
       trafficLaneCoord: extra.trafficLaneCoord || x,
+      trafficStuckTimer: 0,
       aiDriveTarget: null,
       aiChasePlayer: false,
       smokeTimer: 0,
@@ -2381,41 +2384,119 @@ export class EntityManager {
     }
   }
 
+  computeTrafficCornerOffsets(e1, l1, e2, l2) {
+    if (!e2) return { sOff: 0, tOff: 0 };
+    const det = e1.ux * e2.uz - e1.uz * e2.ux;
+    if (Math.abs(det) < 0.18) return { sOff: 0, tOff: 0 };
+    const dx = e2.uNode.x + e2.rnx * l2 - (e1.vNode.x + e1.rnx * l1);
+    const dz = e2.uNode.z + e2.rnz * l2 - (e1.vNode.z + e1.rnz * l1);
+    const sOff = Math.max(-7.5, Math.min(7.5, (dx * e2.uz - dz * e2.ux) / det));
+    const tOff = Math.max(-7.5, Math.min(7.5, (dx * e1.uz - dz * e1.ux) / det));
+    return { sOff, tOff };
+  }
+
   updateTrafficAI(v, dt) {
     if (!v.trafficEdge) {
-      v.trafficEdge = this.world.findNearestTrafficEdge(v.x, v.z, v.y);
+      v.trafficEdge = this.world.findNearestTrafficEdge(v.x, v.z, v.y, v.yaw);
       if (!v.trafficEdge) return;
-      v.trafficLaneOffset = v.trafficEdge.lanes[0] || 3.1;
+      v.trafficLaneOffset = v.trafficEdge.lanes[0] ?? 3.1;
+      v.trafficNext = null;
+    }
+
+    // Recuperação suave se o veículo foi empurrado muito para fora da via (ex.: colisão forte)
+    let curEdge = v.trafficEdge;
+    let relX = v.x - curEdge.uNode.x;
+    let relZ = v.z - curEdge.uNode.z;
+    let curAlong = relX * curEdge.ux + relZ * curEdge.uz;
+    const curLat = relX * curEdge.rnx + relZ * curEdge.rnz;
+    if (Math.abs(curLat - v.trafficLaneOffset) > 14.5 || curAlong < -14.5) {
+      const snapped = this.world.findNearestTrafficEdge(v.x, v.z, v.y, v.yaw);
+      if (snapped) {
+        v.trafficEdge = snapped;
+        v.trafficLaneOffset = snapped.lanes[0] ?? 3.1;
+        v.trafficAxis = snapped.signalAxis || 'ns';
+        v.trafficNext = null;
+      }
+    }
+
+    // Pré-seleção da próxima via e transição contínua (atravessa micro-segmentos sem bloquear nem dar meia-volta)
+    let guard = 0;
+    while (guard++ < 5) {
+      const e = v.trafficEdge;
+      if (!v.trafficNext || v.trafficNext.fromEdge !== e) {
+        const next = this.world.pickNextTrafficEdge(e, v.trafficLaneOffset);
+        if (next && next.edge) {
+          const corner = this.computeTrafficCornerOffsets(e, v.trafficLaneOffset, next.edge, next.laneOffset);
+          v.trafficNext = {
+            edge: next.edge,
+            laneOffset: next.laneOffset,
+            fromEdge: e,
+            sOff: corner.sOff,
+            tOff: corner.tOff
+          };
+        } else {
+          v.trafficNext = null;
+        }
+      }
+
+      const sEnd = Math.max(0.4, e.len + (v.trafficNext ? v.trafficNext.sOff : 0));
+      const along = (v.x - e.uNode.x) * e.ux + (v.z - e.uNode.z) * e.uz;
+      let enteredNext = false;
+      if (v.trafficNext && along > e.len - 14.0) {
+        const ne = v.trafficNext.edge;
+        const nextAlong = (v.x - ne.uNode.x) * ne.ux + (v.z - ne.uNode.z) * ne.uz;
+        if (nextAlong >= v.trafficNext.tOff + 1.2) enteredNext = true;
+      }
+
+      if ((along >= sEnd - 0.35 || enteredNext) && v.trafficNext) {
+        v.trafficEdge = v.trafficNext.edge;
+        v.trafficLaneOffset = v.trafficNext.laneOffset;
+        v.trafficAxis = v.trafficEdge.signalAxis || 'ns';
+        v.trafficNext = null;
+        continue;
+      }
+      break;
     }
 
     const edge = v.trafficEdge;
-    const targetX = edge.vNode.x + edge.rnx * v.trafficLaneOffset;
-    const targetZ = edge.vNode.z + edge.rnz * v.trafficLaneOffset;
-    const toEndX = targetX - v.x;
-    const toEndZ = targetZ - v.z;
-    const distToEnd = Math.hypot(toEndX, toEndZ);
+    const along = (v.x - edge.uNode.x) * edge.ux + (v.z - edge.uNode.z) * edge.uz;
+    const remain = edge.len - along;
+    const sEnd = Math.max(0.4, edge.len + (v.trafficNext ? v.trafficNext.sOff : 0));
 
-    // Transita suavemente para a próxima via (incluindo curvas e diagonais!) ao chegar à interseção
-    if (distToEnd < 5.2) {
-      const next = this.world.pickNextTrafficEdge(edge, v.trafficLaneOffset);
-      if (next && next.edge) {
-        v.trafficEdge = next.edge;
-        v.trafficLaneOffset = next.laneOffset;
-        v.trafficAxis = next.edge.signalAxis || 'ns';
-      }
+    // Ponto-alvo Pure-Pursuit contínuo ao longo da faixa e em torno da curva do cruzamento
+    const lookDist = Math.max(5.0, Math.min(9.0, v.speed * 0.55));
+    const sBase = Math.max(-6.0, along);
+    let carrotX;
+    let carrotZ;
+    if (sBase + lookDist <= sEnd || !v.trafficNext) {
+      const sc = Math.min(sEnd, sBase + lookDist);
+      carrotX = edge.uNode.x + edge.ux * sc + edge.rnx * v.trafficLaneOffset;
+      carrotZ = edge.uNode.z + edge.uz * sc + edge.rnz * v.trafficLaneOffset;
+    } else {
+      const over = sBase + lookDist - sEnd;
+      const ne = v.trafficNext.edge;
+      const tc = Math.min(ne.len, v.trafficNext.tOff + over);
+      carrotX = ne.uNode.x + ne.ux * tc + ne.rnx * v.trafficNext.laneOffset;
+      carrotZ = ne.uNode.z + ne.uz * tc + ne.rnz * v.trafficNext.laneOffset;
     }
 
     const fwdX = -Math.sin(v.yaw);
     const fwdZ = -Math.cos(v.yaw);
 
-    // Verifica obstáculo à frente (outro carro ou o jogador)
+    // Verifica obstáculo à frente (jogador ou outros carros) sem ponto cego e com prioridade em cruzamentos
     let blocked = false;
+    let blockedByPlayer = false;
+    let blockedByCar = false;
+    let minFrontClearance = Infinity;
+
     const dpX = this.player.x - v.x;
     const dpZ = this.player.z - v.z;
     const dpFwd = dpX * fwdX + dpZ * fwdZ;
     const dpSide = Math.abs(dpX * Math.cos(v.yaw) - dpZ * Math.sin(v.yaw));
-    if (dpFwd > 1 && dpFwd < 12 && dpSide < 2.7 && Math.abs(this.player.y - v.y) < 3.5) {
+    if (dpFwd > 0.5 && dpFwd < 12.0 && dpSide < 2.4 && Math.abs(this.player.y - v.y) < 3.5) {
       blocked = true;
+      blockedByPlayer = true;
+      minFrontClearance = Math.min(minFrontClearance, dpFwd);
       if (v.honkCooldown <= 0 && Math.hypot(dpX, dpZ) < 16) {
         v.honkCooldown = 3.5;
         this.sound.playHorn();
@@ -2429,32 +2510,45 @@ export class EntityManager {
         const dz = other.z - v.z;
         const proj = dx * fwdX + dz * fwdZ;
         const side = Math.abs(dx * Math.cos(v.yaw) - dz * Math.sin(v.yaw));
-        if (proj > 2 && proj < 11.2 && side < 2.4) {
+        if (proj > 0.35 && proj < 10.8 && side < 2.05) {
+          minFrontClearance = Math.min(minFrontClearance, proj);
+          const otherFwdDot = fwdX * -Math.sin(other.yaw) + fwdZ * -Math.cos(other.yaw);
+          if (other.aiTraffic && otherFwdDot < 0.55 && v.id < other.id && (proj > 3.9 || (v.trafficStuckTimer > 1.5 && other.speed < 0.6))) {
+            continue;
+          }
           blocked = true;
+          blockedByCar = true;
           break;
         }
       }
     }
 
-    // Respeita semáforo vermelho antes das grandes interseções sinalizadas
-    if (!blocked && v.trafficEdge && v.trafficEdge.hasSignal && distToEnd > 9 && distToEnd < 18) {
-      if (!this.world.isTrafficLightGreen(v.trafficEdge.signalAxis)) {
+    v.trafficStuckTimer = blockedByCar ? (v.trafficStuckTimer || 0) + dt : 0;
+    const creepUnstick = blockedByCar && !blockedByPlayer && v.trafficStuckTimer > 2.4 && minFrontClearance > 3.2;
+
+    // Respeita semáforo vermelho antes da passadeira (sem travar no meio do cruzamento!)
+    if (!blocked && edge && edge.hasSignal && remain > 8.5 && remain < 17.5) {
+      if (!this.world.isTrafficLightGreen(edge.signalAxis)) {
         blocked = true;
       }
     }
 
-    const maxCruise = v.trafficEdge && v.trafficEdge.tier === 'avenue' ? 17.5 : 13.5;
-    const desiredSpeed = blocked ? 0 : maxCruise;
-    v.speed += (desiredSpeed - v.speed) * Math.min(1, dt * 4.5);
-    if (v.tailMat) v.tailMat.emissiveIntensity = blocked ? 2.2 : 0.45;
+    const desiredYaw = Math.atan2(-(carrotX - v.x), -(carrotZ - v.z));
+    let diff = desiredYaw - v.yaw;
+    while (diff > Math.PI) diff -= Math.PI * 2;
+    while (diff < -Math.PI) diff += Math.PI * 2;
 
-    if (v.speed > 0.2 && distToEnd > 0.5) {
-      const desiredYaw = Math.atan2(-toEndX, -toEndZ);
-      let diff = desiredYaw - v.yaw;
-      while (diff > Math.PI) diff -= Math.PI * 2;
-      while (diff < -Math.PI) diff += Math.PI * 2;
-      v.yaw += diff * Math.min(1, dt * 5.8);
-      v.steerAngle = Math.max(-0.4, Math.min(0.4, diff * 0.6));
+    const turnSlow = Math.max(0.52, 1.0 - Math.abs(diff) * 0.42);
+    const maxCruise = (edge && edge.tier === 'avenue' ? 17.5 : 13.5) * turnSlow;
+    const desiredSpeed = blocked ? (creepUnstick ? 4.5 : 0) : maxCruise;
+    v.speed += (desiredSpeed - v.speed) * Math.min(1, dt * 4.5);
+    if (v.tailMat) v.tailMat.emissiveIntensity = blocked && !creepUnstick ? 2.2 : 0.45;
+
+    if (v.speed > 0.15) {
+      const maxTurnStep = 4.2 * dt;
+      const rawStep = diff * Math.min(1, dt * 7.5);
+      v.yaw += Math.max(-maxTurnStep, Math.min(maxTurnStep, rawStep));
+      v.steerAngle = Math.max(-0.42, Math.min(0.42, diff * 0.65));
     } else {
       v.steerAngle *= 0.85;
     }
